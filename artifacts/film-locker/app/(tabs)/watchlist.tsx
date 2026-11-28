@@ -39,7 +39,8 @@ import { SearchResultRow } from '@/components/SearchResultRow';
 import { getDeviceRegion } from '@/lib/region';
 import { useWatchedTitles, titleKey, asMediaType } from '@/hooks/useLockerTitles';
 import { FilmDetailModal } from '@/components/FilmDetailModal';
-import { FilterBar, FilterState, applyFilters, countNoun } from '@/components/FilterBar';
+import { FilterBar, FilterState, applyFilters, countNoun, type MediaFilter } from '@/components/FilterBar';
+import { SearchKindFilter, filterByKind } from '@/components/SearchKindFilter';
 import { applySort, defaultSortFor, type SortState } from '@/components/SortSheet';
 import { ShareFilmSheet } from '@/components/ShareFilmSheet';
 import { confirmDestructive } from '@/lib/confirm';
@@ -292,6 +293,20 @@ export default function WatchlistScreen() {
   );
 
   const searchResults = searchData?.movies ?? [];
+  /**
+   * Films, series or both, over the SEARCH results only.
+   *
+   * Deliberately separate from `filters.mediaType`, which narrows the
+   * locker. They answer different questions -- one is "what do I have",
+   * the other "which of these twenty did I mean" -- and tying them
+   * together would mean a search silently re-filtering the locker behind
+   * it, or opening the filter sheet to disambiguate a search.
+   */
+  const [searchKind, setSearchKind] = useState<MediaFilter | undefined>(undefined);
+  const shownResults = useMemo(
+    () => filterByKind(searchResults, searchKind),
+    [searchResults, searchKind],
+  );
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
@@ -531,7 +546,7 @@ export default function WatchlistScreen() {
           <Text style={styles.sectionLabel}>
             {isSearchFetching
               ? 'SEARCHING TMDB…'
-              : `${searchResults.length} RESULT${searchResults.length === 1 ? '' : 'S'}`}
+              : `${shownResults.length} RESULT${shownResults.length === 1 ? '' : 'S'}`}
           </Text>
           <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
             <Text style={styles.clearSearchText}>Clear Search</Text>
@@ -545,6 +560,19 @@ export default function WatchlistScreen() {
           <Text style={styles.sectionHint}>Hold to remove</Text>
         </View>
       ) : null}
+
+      {/* Films / TV, over the search answer. Only with a search running:
+          the locker's own Kind filter lives in the filter sheet, and two
+          controls for the same word on screen at once would be a puzzle. */}
+      {isSearchActive && !tools.aiOpen && !isSearchFetching && searchResults.length > 0 && (
+        <View style={styles.kindRow}>
+          <SearchKindFilter
+            items={searchResults}
+            value={searchKind}
+            onChange={setSearchKind}
+          />
+        </View>
+      )}
 
       {/* ── LIST AREA ── */}
       {tools.aiOpen ? (
@@ -577,8 +605,10 @@ export default function WatchlistScreen() {
         /* SEARCH RESULTS */
         <FlatList<TmdbMovieCard>
           key="search-results"
-          data={searchResults}
-          keyExtractor={(item) => String(item.tmdbId)}
+          data={shownResults}
+          // titleKey, not the id: a title that is both a film and a series
+          // comes back as two rows sharing a tmdbId.
+          keyExtractor={(item) => titleKey(item)}
           renderItem={renderSearchResult}
           ListEmptyComponent={
             isSearchFetching ? (
@@ -586,13 +616,34 @@ export default function WatchlistScreen() {
                 <ActivityIndicator color={colors.primary} />
               </View>
             ) : (
-              <View style={styles.emptyState}>
-                <Ionicons name="film-outline" size={48} color={colors.iconFaint} />
-                <Text style={styles.emptyTitle}>No films found</Text>
-                <Text style={styles.emptySubtitle}>
-                  Try a different title or check your spelling
-                </Text>
-              </View>
+              // Two different situations: TMDB found nothing, or it found
+              // things and the Films/TV chip is hiding all of them. The
+              // second has a one-tap fix and should say so.
+              searchResults.length > 0 ? (
+                <View style={styles.emptyState}>
+                  <Ionicons
+                    name={searchKind === 'tv' ? 'tv-outline' : 'film-outline'}
+                    size={48}
+                    color={colors.iconFaint}
+                  />
+                  <Text style={styles.emptyTitle}>
+                    {searchKind === 'tv' ? 'No TV series here' : 'No films here'}
+                  </Text>
+                  <Text style={styles.emptySubtitle}>
+                    {searchResults.length} result{searchResults.length === 1 ? '' : 's'} for this
+                    search, but none of them {searchKind === 'tv' ? 'are series' : 'are films'}.
+                    Try All.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.emptyState}>
+                  <Ionicons name="film-outline" size={48} color={colors.iconFaint} />
+                  <Text style={styles.emptyTitle}>Nothing found</Text>
+                  <Text style={styles.emptySubtitle}>
+                    Try a different title or check your spelling
+                  </Text>
+                </View>
+              )
             )
           }
           contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
@@ -831,6 +882,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   },
 
   // Section label
+  kindRow: { paddingHorizontal: 16 },
   sectionLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',

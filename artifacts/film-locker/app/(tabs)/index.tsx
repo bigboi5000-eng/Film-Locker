@@ -37,6 +37,8 @@ import { DiscoverCard } from '@/components/DiscoverCard';
 import { FilmDetailModal } from '@/components/FilmDetailModal';
 import { LoadError } from '@/components/LoadError';
 import { useWatchedTitles, useLockerStatusByTitle, titleKey, asMediaType } from '@/hooks/useLockerTitles';
+import { SearchKindFilter, filterByKind } from '@/components/SearchKindFilter';
+import type { MediaFilter } from '@/components/FilterBar';
 import { SearchResultRow } from '@/components/SearchResultRow';
 import { PlaylistCard } from '@/components/PlaylistCard';
 import { CreatePlaylistModal } from '@/components/CreatePlaylistModal';
@@ -196,6 +198,15 @@ export default function HomeScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedQuery = useDebounce(searchQuery.trim(), SEARCH_DEBOUNCE_MS);
   const isSearching = debouncedQuery.length >= 2;
+  /**
+   * Films, series or both, over the search results.
+   *
+   * Kept across queries rather than reset with each one: somebody who has
+   * said they mean series usually still means series for the next search,
+   * and the chips are right there saying which is active, so a sticky
+   * choice is visible rather than mysterious.
+   */
+  const [searchKind, setSearchKind] = useState<MediaFilter | undefined>(undefined);
 
   /**
    * Open a recommendation in the usual detail sheet.
@@ -229,6 +240,10 @@ export default function HomeScreen() {
     }
   );
   const searchResults = searchData?.movies ?? [];
+  const shownResults = useMemo(
+    () => filterByKind(searchResults, searchKind),
+    [searchResults, searchKind],
+  );
 
   const { data: lockerData } = useListMovies(
     { query: { queryKey: getListMoviesQueryKey(), enabled: Boolean(isSignedIn) } }
@@ -394,10 +409,26 @@ export default function HomeScreen() {
             <Text style={styles.sectionTitle}>
               {isSearchFetching
                 ? 'Searching…'
-                : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
+                : `${shownResults.length} result${shownResults.length === 1 ? '' : 's'}`}
             </Text>
-            {!isSearchFetching && searchResults.length === 0 ? (
-              <Text style={styles.searchEmpty}>No films found for “{debouncedQuery}”.</Text>
+            {!isSearchFetching && searchResults.length > 0 && (
+              <SearchKindFilter
+                items={searchResults}
+                value={searchKind}
+                onChange={setSearchKind}
+              />
+            )}
+            {!isSearchFetching && shownResults.length === 0 ? (
+              // Three different answers, because "nothing matched" and
+              // "nothing of that KIND matched" send you to different next
+              // moves, and the second is reachable in one tap from here.
+              <Text style={styles.searchEmpty}>
+                {searchResults.length === 0
+                  ? `Nothing found for “${debouncedQuery}”.`
+                  : searchKind === 'tv'
+                    ? `No TV series for “${debouncedQuery}” — try Films.`
+                    : `No films for “${debouncedQuery}” — try TV.`}
+              </Text>
             ) : (
               // A list, as on the Films tab, rather than the poster grid
               // this used to draw. A grid reads as something to browse; a
@@ -407,9 +438,12 @@ export default function HomeScreen() {
               // virtualised because this sits inside the page's own
               // ScrollView and the result set is small.
               <View>
-                {searchResults.map((m) => (
+                {shownResults.map((m) => (
                   <SearchResultRow
-                    key={m.tmdbId}
+                    // titleKey, not tmdbId: a title that is both a film and
+                    // a series comes back as two rows sharing an id, and two
+                    // siblings with the same key is a rendering bug.
+                    key={titleKey(m)}
                     movie={m}
                     isSaved={savedTitles.has(titleKey(m))}
                     onPress={(movie) => setSelectedMovie(movie)}

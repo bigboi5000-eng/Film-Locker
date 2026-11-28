@@ -23,13 +23,25 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
 import type { Palette } from '@/constants/colors';
 const { width: SCREEN_W } = Dimensions.get('window');
-const DROPDOWN_W = SCREEN_W - 32;
 /**
- * The sliders' width, derived rather than measured: the card is DROPDOWN_W
- * and the rating body insets it by 16 each side. Handing the control a
- * number it can trust is the whole reason it needs no onLayout.
+ * How much of the sheet's width a slider actually has.
+ *
+ * Derived rather than measured -- handing the control a number it can
+ * trust is the whole reason it needs no onLayout -- but it has to be
+ * derived from the right thing. This was `(SCREEN_W - 32) - 32`, which
+ * described a dropdown card inset 16 from each side of the screen, with a
+ * body inset 16 again. The filters stopped being dropdowns when they were
+ * consolidated into one sheet and nobody revisited the arithmetic.
+ *
+ * What is actually there now: `backdrop` is flex: 1 so the sheet spans the
+ * screen, `sheetBody` pads 20 each side, and `block` adds no horizontal
+ * padding. So the row is SCREEN_W - 40, and a slider told it was 24 less
+ * than that ended 24px short of its own row -- a strip down the right-hand
+ * side, right where the upper handle lives, that looked like track and was
+ * outside the responder entirely. Touching it did nothing at all.
  */
-const SLIDER_W = DROPDOWN_W - 32;
+const SHEET_BODY_PAD = 20;
+const SLIDER_W = SCREEN_W - SHEET_BODY_PAD * 2;
 
 /**
  * Each categorical filter holds a SET of accepted values, matched as "any
@@ -467,6 +479,22 @@ export function FilterBar({
   const [sortOpen, setSortOpen] = useState(false);
   /** Which category list is expanded. One at a time — see the comment below. */
   const [expanded, setExpanded] = useState<ChipKey | null>(null);
+  /**
+   * True while a finger is on one of the sliders.
+   *
+   * The sheet body scrolls, the sliders are full-width inside it, and on
+   * Android a ScrollView will take a touch it decides is a scroll even
+   * when a child already holds the JS responder -- which ends the drag
+   * mid-gesture and springs the handle back. The slider cannot prevent
+   * that by blocking the native responder: it is three stacked controls
+   * down a scrolling sheet, and blocking would make most of the sheet
+   * undraggable, which is why it deliberately does not. Holding the
+   * scroll still for the length of a drag removes the competition
+   * instead, and only for as long as there is something to compete over.
+   */
+  const [sliderDragging, setSliderDragging] = useState(false);
+  const onSliderDragStart = useCallback(() => setSliderDragging(true), []);
+  const onSliderDragEnd = useCallback(() => setSliderDragging(false), []);
 
   const tmdbSpan = spanActive(filters.tmdbMin, filters.tmdbMax);
   const mySpan = spanActive(filters.myMin, filters.myMax);
@@ -654,7 +682,7 @@ export function FilterBar({
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.sheetBody} bounces={false}>
+            <ScrollView style={styles.sheetBody} bounces={false} scrollEnabled={!sliderDragging}>
               {/* Kind first, because it changes what the rest of the sheet
                   is even asking about — runtime stops applying the moment
                   the answer is TV. Absent is both, and both is the default:
@@ -718,6 +746,8 @@ export function FilterBar({
                   max={filters.tmdbMax ?? MAX_VALUE}
                   onChange={(lo, hi) => setSpan('tmdb', lo, hi)}
                   width={SLIDER_W}
+                  onDragStart={onSliderDragStart}
+                  onDragEnd={onSliderDragEnd}
                 />
               </View>
 
@@ -770,6 +800,8 @@ export function FilterBar({
                   max={filters.unratedOnly ? MAX_VALUE : filters.myMax ?? MAX_VALUE}
                   onChange={(lo, hi) => setSpan('my', lo, hi)}
                   width={SLIDER_W}
+                  onDragStart={onSliderDragStart}
+                  onDragEnd={onSliderDragEnd}
                 />
                 <TouchableOpacity onPress={toggleUnrated} style={styles.unratedRow} activeOpacity={0.7}>
                   <Ionicons
@@ -804,6 +836,8 @@ export function FilterBar({
                   max={runtimeHi - bounds.min}
                   onChange={(lo, hi) => setRuntime(lo + bounds.min, hi + bounds.min)}
                   width={SLIDER_W}
+                  onDragStart={onSliderDragStart}
+                  onDragEnd={onSliderDragEnd}
                   maxValue={bounds.max - bounds.min}
                   steps={bounds.steps}
                   tickEvery={bounds.tickEvery}

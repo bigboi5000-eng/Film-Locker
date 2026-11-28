@@ -46,6 +46,21 @@ export interface RangeSliderProps {
   steps?: number;
   /** Where to draw a tick. Defaults to every whole unit of the scale. */
   tickEvery?: number;
+  /**
+   * Called as a drag starts and ends, so the scroll view this sits in can
+   * be held still for the duration.
+   *
+   * Needed because of what the note on onGrant explains: this control
+   * deliberately does not block the native responder, so on Android the
+   * enclosing ScrollView can decide mid-gesture that the touch is its
+   * own. When it does, the slider is sent onResponderTerminate and the
+   * drag is over -- which is the "jumpy" of the bug report, since the
+   * finger is still down and still moving. Turning the scroll off for
+   * the length of the drag removes the competition entirely, and is
+   * dynamic in a way blockNativeResponder is not.
+   */
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
 }
 
 /** How far down a finger travels before the gesture is read as a scroll. */
@@ -53,6 +68,19 @@ const SCROLL_SLOP = 12;
 
 const THUMB = 24;
 const TRACK_H = 5;
+
+/**
+ * How near a thumb the finger must land to be taking hold of it, rather
+ * than tapping a spot on the track.
+ *
+ * The distinction is the other half of the bug. Every touch used to move
+ * the nearest handle to the finger, so taking hold of a thumb to nudge it
+ * teleported it by however far from its centre the finger happened to
+ * land -- up to a step and a half at the default scale, before the drag
+ * had even begun. One thumb's width, so the whole of a thumb you can see
+ * is a thumb you can grab.
+ */
+const GRAB_PX = THUMB;
 
 /** Snap a position along the track to the nearest step on the scale. */
 function valueAt(x: number, usable: number, maxValue: number, steps: number): number {
@@ -68,6 +96,8 @@ export function RangeSlider({
   maxValue = MAX_VALUE,
   steps = STEPS,
   tickEvery = 1,
+  onDragStart,
+  onDragEnd,
 }: RangeSliderProps) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
@@ -80,7 +110,30 @@ export function RangeSlider({
   /** Which handle the finger took hold of, for the length of the gesture. */
   const holding = useRef<'min' | 'max'>('min');
   const [live, setLive] = useState<{ min: number; max: number } | null>(null);
+  /**
+   * The same value as `live`, readable from a handler without waiting for
+   * a render.
+   *
+   * onResponderTerminate has to know what the drag had reached in order to
+   * keep it, and reading that from the render closure would risk keeping
+   * the step before last. A termination is exactly the moment that matters
+   * least to get wrong by one and easiest to get wrong by one.
+   */
+  const liveRef = useRef<{ min: number; max: number } | null>(null);
+  const setLiveBoth = useCallback((v: { min: number; max: number } | null) => {
+    liveRef.current = v;
+    setLive(v);
+  }, []);
   const lastStep = useRef(0);
+  /**
+   * Where on the thumb the finger took hold, in value units.
+   *
+   * Subtracted from every subsequent reading, so the handle keeps the
+   * same relationship to the finger it had when the finger landed instead
+   * of snapping its centre under it. Zero for a tap on open track, which
+   * still moves the nearest handle to the tapped spot.
+   */
+  const grabOffset = useRef(0);
 
   const shown = live ?? { min, max };
 
@@ -129,6 +182,20 @@ export function RangeSlider({
   const startPage = useRef({ x: 0, y: 0 });
 
   /**
+   * Where along the track a move or release event puts the held handle.
+   *
+   * pageX less the captured origin is the position within this view; less
+   * half a thumb reaches track space, since the track is inset by that
+   * much; less the grab offset keeps the handle where the finger found it.
+   * Reads only refs, so it never goes stale mid-gesture.
+   */
+  const trackX = useCallback(
+    (e: GestureResponderEvent) =>
+      e.nativeEvent.pageX - originX.current - THUMB / 2 - grabOffset.current,
+    []
+  );
+
+  /**
    * Deliberately does NOT return true.
    *
    * Returning true sets React Native's blockNativeResponder, which calls
@@ -147,40 +214,75 @@ export function RangeSlider({
       originX.current = pageX - locationX;
       startPage.current = { x: pageX, y: pageY };
       verticalRef.current = false;
-      const v = valueAt(locationX - THUMB / 2, usable, maxValue, steps);
-      holding.current = pick(v);
-      lastStep.current = v;
-      setLive(apply(v, holding.current));
+
+      // Along the track, which starts half a thumb in from the view.
+      const touchX = locationX - THUMB / 2;
+      const v = valueAt(touchX, usable, maxValue, steps);
+      const which = pick(v);
+      holding.current = which;
+
+      const held = which === 'min' ? min : max;
+      const onThumb = Math.abs(touchX - xOf(held)) <= GRAB_PX;
+
+      if (onThumb) {
+        // Taking hold of a handle: nothing moves yet, and the offset
+        // between finger and handle is kept for the whole gesture.
+        grabOffset.current = touchX - xOf(held);
+        lastStep.current = held;
+        setLiveBoth({ min, max });
+      } else {
+        // A tap on bare track still means "put the nearer handle here",
+        // which is the one case where moving on touch-down is wanted.
+        grabOffset.current = 0;
+        lastStep.current = v;
+        setLiveBoth(apply(v, which));
+      }
+      onDragStart?.();
     },
-    [usable, maxValue, steps, pick, apply]
+    [usable, maxValue, steps, pick, apply, min, max, xOf, setLiveBoth, onDragStart]
   );
 
   const onMove = useCallback(
     (e: GestureResponderEvent) => {
-      const x = e.nativeEvent.pageX - originX.current;
       // Decided once: a gesture that set off downwards is the sheet being
       // scrolled, and saying so lets the scroll view have it.
       const dx = Math.abs(e.nativeEvent.pageX - startPage.current.x);
       const dy = Math.abs(e.nativeEvent.pageY - startPage.current.y);
       if (!verticalRef.current && dy > SCROLL_SLOP && dy > dx) verticalRef.current = true;
-      const v = valueAt(x - THUMB / 2, usable, maxValue, steps);
+      const v = valueAt(trackX(e), usable, maxValue, steps);
       if (v === lastStep.current) return;
       lastStep.current = v;
-      setLive(apply(v, holding.current));
+      setLiveBoth(apply(v, holding.current));
     },
-    [usable, maxValue, steps, apply]
+    [usable, maxValue, steps, apply, trackX, setLiveBoth]
   );
 
   const onRelease = useCallback(
     (e: GestureResponderEvent) => {
-      const x = e.nativeEvent.pageX - originX.current;
-      const v = valueAt(x - THUMB / 2, usable, maxValue, steps);
+      const v = valueAt(trackX(e), usable, maxValue, steps);
       const next = apply(v, holding.current);
-      setLive(null);
+      setLiveBoth(null);
       onChange(next.min, next.max);
+      onDragEnd?.();
     },
-    [usable, maxValue, steps, apply, onChange]
+    [usable, maxValue, steps, apply, trackX, setLiveBoth, onChange, onDragEnd]
   );
+
+  /**
+   * Taken off us mid-drag -- the scroll view decided the touch was its
+   * own, or the gesture was cancelled.
+   *
+   * Keeps what the drag had reached rather than discarding it. Throwing it
+   * away means the handle springs back to where it started while the
+   * finger is still on the screen, which is indistinguishable from the
+   * control being broken. Whatever was last shown was shown deliberately.
+   */
+  const onTerminate = useCallback(() => {
+    const reached = liveRef.current;
+    setLiveBoth(null);
+    if (reached) onChange(reached.min, reached.max);
+    onDragEnd?.();
+  }, [setLiveBoth, onChange, onDragEnd]);
 
   const left = xOf(shown.min);
   const right = xOf(shown.max);
@@ -197,7 +299,7 @@ export function RangeSlider({
       onResponderGrant={onGrant}
       onResponderMove={onMove}
       onResponderRelease={onRelease}
-      onResponderTerminate={() => setLive(null)}
+      onResponderTerminate={onTerminate}
     >
       {/* Nothing inside may be a touch target, or locationX would be
           measured from whichever piece the finger landed on instead of from
