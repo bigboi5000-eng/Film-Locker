@@ -35,8 +35,28 @@ export function IdentifyingOverlay({
 
   return (
     <Modal transparent visible={visible} animationType="fade" statusBarTranslucent>
-      <View style={styles.backdrop}>
-        <View style={[styles.card, { backgroundColor: colors.card, marginTop: insets.top + 16 }]}>
+      {/*
+        collapsable={false} on both wrappers, which is not styling.
+
+        Android flattens a View that only groups and positions its
+        children, since it has nothing of its own to draw. Fabric then has
+        no view to attach to when a mount instruction names one, and the
+        result is the crash this modal was the visible half of:
+
+          RetryableMountingLayerException: Unable to find viewState for tag N
+            at SurfaceMountingManager.addViewAt
+
+        A modal is a surface of its own, so its wrappers are exactly the
+        ones that get flattened and then wanted. Pinning them as real
+        views is the mitigation the same exception got in
+        react-native-bottom-sheet (software-mansion-labs #78, PR #79).
+        Costs two view objects.
+      */}
+      <View style={styles.backdrop} collapsable={false}>
+        <View
+          style={[styles.card, { backgroundColor: colors.card, marginTop: insets.top + 16 }]}
+          collapsable={false}
+        >
           <ActivityIndicator size="large" color={colors.primary} style={styles.spinner} />
           <Text style={[styles.title, { color: colors.foreground }]}>{title}</Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{subtitle}</Text>

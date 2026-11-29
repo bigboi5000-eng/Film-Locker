@@ -20,7 +20,7 @@
  * on the modern Expo Modules API, which supports both architectures.
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Platform, Alert } from 'react-native';
+import { Platform, Alert, InteractionManager } from 'react-native';
 import { useShareIntentContext } from 'expo-share-intent';
 import { useRouter, useRootNavigationState } from 'expo-router';
 import { useAuth } from '@clerk/expo';
@@ -214,82 +214,153 @@ export function ShareIntentHandler() {
     if (handledRef.current === key) return;
     handledRef.current = key;
 
-    // Sharing into the app should always land the user on the Watchlist tab
-    // (same place the in-app paste-link flow lives), not wherever the app
-    // happened to be showing when the OS launched/resumed it.
-    //
-    // Guarded as well as gated. navigatorReady should make this safe, but a
-    // throw here runs inside an effect with nothing above it to catch —
-    // which is the difference between "the share opened on the wrong tab"
-    // and "the app died on launch". The first is a blemish; the second is
-    // what this whole effect exists to avoid.
-    try {
-      router.replace('/(tabs)/watchlist');
-    } catch {
-      // Landing wherever the app already was is a perfectly usable
-      // outcome: the sheet below opens over whatever is on screen.
-    }
+    /**
+     * Everything that follows is work on the view tree, and none of it
+     * happens in this commit.
+     *
+     * The crash this avoids is not a JavaScript error at all. It is a
+     * native Fabric mounting failure that kills the process:
+     *
+     *   RetryableMountingLayerException: Unable to find viewState for tag N
+     *     at SurfaceMountingManager.addViewAt
+     *
+     * A cold share used to do two things at once: replace the navigation
+     * stack, and make a Modal visible. Both churn the view tree, a Modal
+     * gets a surface of its own, and the mounting instructions for that
+     * new surface can then name a view the navigation has already moved.
+     * addViewAt cannot find it and the exception is fatal rather than
+     * soft. It is an upstream race -- react-native #38743 and #55177 --
+     * so it can only be kept out of, not fixed here.
+     *
+     * Only ever on a cold start, which is what made it look like a bug
+     * about the share: a warm app has already built its tabs, so
+     * router.replace is a cheap swap rather than the first mount of the
+     * whole navigator, and there is nothing in flight to collide with.
+     *
+     * So the first frames are allowed to finish, then the navigation
+     * happens, then the overlay appears a frame after that. Dedupe has
+     * already run above, so a redelivered intent cannot start a second
+     * one of these.
+     */
+    let fallback: ReturnType<typeof setTimeout> | null = null;
+    let started = false;
 
-    setPendingKind(image ? 'image' : 'link');
-    setIsPending(true);
+    /** The request, the overlay and the deadline. One frame after the nav. */
+    const begin = () => {
+      setPendingKind(image ? 'image' : 'link');
+      setIsPending(true);
 
-    const run = (runIdRef.current += 1);
-    clearTimers();
+      const run = (runIdRef.current += 1);
+      clearTimers();
 
-    /** Outcomes from a share that has already been given up on are dropped. */
-    const report = (outcome: Outcome) => {
-      if (runIdRef.current !== run) return;
-      settle(outcome);
+      /** Outcomes from a share already given up on are dropped. */
+      const report = (outcome: Outcome) => {
+        if (runIdRef.current !== run) return;
+        settle(outcome);
+      };
+
+      const finish = (m: GeminiMovieMatch[], title: string | null, src: string | null) =>
+        report({ ok: true, matches: m, listTitle: title, sourceUrl: src });
+
+      const fail = (message: string) => report({ ok: false, message });
+
+      deadlineRef.current = setTimeout(() => {
+        fail('That is taking longer than it should. Check your connection and share it again.');
+        // The request is still out there and cannot be called off from here,
+        // so this run is retired instead: whatever it returns is stale.
+        runIdRef.current += 1;
+      }, IDENTIFY_DEADLINE_MS);
+
+      if (image) {
+        // The extension hands over a path, not the bytes, so this reads the
+        // file itself -- unlike the in-app picker, which returns base64
+        // directly. Guarded on size because base64 inflates a file by about
+        // a third and the server refuses anything beyond its own ceiling: a
+        // screenshot is a megabyte or two, but a full-resolution photo from
+        // a library can be far more, and "too large" is a better answer
+        // than a failed upload.
+        const MAX_SHARED_IMAGE_BYTES = 10 * 1024 * 1024;
+        if (typeof image.size === 'number' && image.size > MAX_SHARED_IMAGE_BYTES) {
+          fail('That image is too large to read. Try a screenshot rather than a full-resolution photo.');
+          return;
+        }
+
+        const mimeType = supportedMimeType(image.mimeType);
+        if (!mimeType) {
+          fail('Film Locker can read JPEG, PNG, WebP and HEIC images. That file is a different format.');
+          return;
+        }
+
+        (async () => {
+          const base64 = await new File(image.path).base64();
+          return extractFromImageRef.current({
+            data: { imageBase64: base64, mimeType, dryRun: true },
+          });
+        })()
+          // No source for an image: a screenshot has no post to go back to.
+          .then((data) => finish(data.matches ?? [], data.listTitle ?? null, null))
+          .catch(() => fail("Film Locker couldn't read films from that image. Try sharing again."));
+        return;
+      }
+
+      // Dry-run mode: identify films without saving to the DB.
+      processLinkRef.current({ data: { url: url!, dryRun: true } })
+        .then((data) => finish(data.matches ?? [], data.listTitle ?? null, url!))
+        .catch(() => fail("Film Locker couldn't read this link. Try sharing again."));
     };
 
-    const finish = (m: GeminiMovieMatch[], title: string | null, src: string | null) =>
-      report({ ok: true, matches: m, listTitle: title, sourceUrl: src });
+    /**
+     * Navigate, then hand over to begin().
+     *
+     * Runs exactly once, whichever of the two triggers below gets here
+     * first. Deferring work behind runAfterInteractions means trusting it
+     * to be called, and an animation that never settles would otherwise
+     * leave a share doing nothing at all, with nothing logged -- which is
+     * this codebase's most reliable kind of bug. The timer is the floor
+     * under that.
+     */
+    const go = () => {
+      if (started || !mountedRef.current) return;
+      started = true;
 
-    const fail = (message: string) => report({ ok: false, message });
-
-    deadlineRef.current = setTimeout(() => {
-      fail('That is taking longer than it should. Check your connection and share it again.');
-      // The request is still out there and cannot be called off from here, so
-      // this run is retired instead: whatever it eventually returns is stale.
-      runIdRef.current += 1;
-    }, IDENTIFY_DEADLINE_MS);
-
-    if (image) {
-      // The extension hands over a path, not the bytes, so this reads the
-      // file itself — unlike the in-app picker, which returns base64
-      // directly. Guarded on size because base64 inflates a file by about a
-      // third and the server refuses anything beyond its own ceiling: a
-      // screenshot is a megabyte or two, but a full-resolution photo shared
-      // from a library can be far more, and "too large" is a better answer
-      // than a failed upload.
-      const MAX_SHARED_IMAGE_BYTES = 10 * 1024 * 1024;
-      if (typeof image.size === 'number' && image.size > MAX_SHARED_IMAGE_BYTES) {
-        fail('That image is too large to read. Try a screenshot rather than a full-resolution photo.');
-        return;
+      // Sharing into the app should land on the Films tab, where the
+      // in-app paste-link flow lives, rather than wherever the app
+      // happened to be when the OS launched it.
+      //
+      // Still guarded as well as deferred: a throw here runs in a callback
+      // with nothing above it to catch, and opening on the wrong tab is a
+      // blemish where dying on launch is not.
+      try {
+        router.replace('/(tabs)/watchlist');
+      } catch {
+        // Wherever the app already was is perfectly usable -- the overlay
+        // and sheet open over whatever is on screen.
       }
 
-      const mimeType = supportedMimeType(image.mimeType);
-      if (!mimeType) {
-        fail('Film Locker can read JPEG, PNG, WebP and HEIC images. That file is a different format.');
-        return;
-      }
+      // A frame later, so the navigation's mount work is committed before
+      // a second surface is asked for.
+      requestAnimationFrame(() => {
+        if (mountedRef.current) begin();
+      });
+    };
 
-      (async () => {
-        const base64 = await new File(image.path).base64();
-        return extractFromImageRef.current({
-          data: { imageBase64: base64, mimeType, dryRun: true },
-        });
-      })()
-        // No source for an image: a screenshot has no post to go back to.
-        .then((data) => finish(data.matches ?? [], data.listTitle ?? null, null))
-        .catch(() => fail("Film Locker couldn't read films from that image. Try sharing again."));
-      return;
-    }
+    InteractionManager.runAfterInteractions(go);
+    fallback = setTimeout(go, 1500);
 
-    // Call in dry-run mode: identify films without saving to DB.
-    processLinkRef.current({ data: { url: url!, dryRun: true } })
-      .then((data) => finish(data.matches ?? [], data.listTitle ?? null, url!))
-      .catch(() => fail("Film Locker couldn't read this link. Try sharing again."));
+    // Deliberately no cleanup cancelling those two.
+    //
+    // Cancelling on cleanup is the obvious thing and it is wrong here.
+    // This effect's deps include `shareIntent`, a context value whose
+    // identity can change while the share itself has not; the re-run
+    // then stops at the dedupe above, having already cancelled the work
+    // the previous run scheduled. The share would do nothing at all,
+    // silently, which is a worse bug than the crash and much harder to
+    // notice.
+    //
+    // Nothing leaks by leaving them. `go` runs once -- `started` sees to
+    // that -- and checks mountedRef first, so after an unmount both
+    // triggers are no-ops. The dedupe is what guarantees only one `go`
+    // is ever scheduled per share, not the cleanup.
   }, [hasShareIntent, shareIntent, navigatorReady, authLoaded]);
 
   // Receiving the intent failed at the native level — show an error so the

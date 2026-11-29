@@ -17,7 +17,7 @@ import {
   Inter_700Bold,
   useFonts,
 } from '@expo-google-fonts/inter';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { useColors, useIsDark } from '@/hooks/useColors';
@@ -155,8 +155,30 @@ function ApiAuthBridge() {
 function PushNotificationManager() {
   const { isSignedIn, getToken } = useAuth();
   const router = useRouter();
+  /**
+   * Whether there is a navigator to navigate within.
+   *
+   * Same gate the share handler has, for the same reason, and it was
+   * missing here. This component sits at the root beside the navigator,
+   * so its effects run before expo-router has mounted anything -- and
+   * router.push then throws "Attempted to navigate before mounting the
+   * Root Layout component" from inside a .then() with no catch, where
+   * nothing sees it. ErrorBoundary cannot: it only has render-phase
+   * hooks.
+   *
+   * getLastNotificationResponseAsync returns the most recent response and
+   * keeps returning it, so once anyone has ever tapped a notification
+   * this fires on EVERY cold start, not only the launches that came from
+   * one. That made it a race on every single cold launch.
+   *
+   * Not the share crash -- that turned out to be a native Fabric mount
+   * failure -- but the same shape, and found while looking for it.
+   */
+  const navigatorReady = Boolean(useRootNavigationState()?.key);
   const notificationResponseListener = useRef<Notifications.EventSubscription | null>(null);
   const tokenUploaded = useRef(false);
+  /** The cold-start check is answered once, not again when the gate opens. */
+  const coldStartChecked = useRef(false);
 
   // Register for push notifications once the user is signed in
   useEffect(() => {
@@ -190,35 +212,44 @@ function PushNotificationManager() {
   useEffect(() => {
     // Push notifications are native-only; skip on web
     if (Platform.OS === 'web') return;
+    // Nothing to navigate within yet. The effect re-runs when it appears.
+    if (!navigatorReady) return;
+
+    /** Go there, or stay put — never take the app down for it. */
+    const open = (screen: string | undefined) => {
+      try {
+        router.push((screen ?? '/(tabs)/notifications') as Parameters<typeof router.push>[0]);
+      } catch {
+        // Landing on whatever is on screen is a fine outcome; dying on
+        // launch is not.
+      }
+    };
 
     // Cold-start: check if the app was opened by tapping a notification
-    Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (!response) return;
-      const data = response.notification.request.content.data as Record<string, unknown>;
-      const screen = data?.screen as string | undefined;
-      if (screen) {
-        router.push(screen as Parameters<typeof router.push>[0]);
-      } else {
-        router.push('/(tabs)/notifications');
-      }
-    });
+    if (!coldStartChecked.current) {
+      coldStartChecked.current = true;
+      Notifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          if (!response) return;
+          const data = response.notification.request.content.data as Record<string, unknown>;
+          open(data?.screen as string | undefined);
+        })
+        // Was a bare .then(). A rejection here is not worth a crash and
+        // not worth silence either.
+        .catch((err) => console.warn('[push] could not read the launch notification', err));
+    }
 
     // Live listener: handles taps while app is running (foreground/background)
     notificationResponseListener.current =
       Notifications.addNotificationResponseReceivedListener((response) => {
         const data = response.notification.request.content.data as Record<string, unknown>;
-        const screen = data?.screen as string | undefined;
-        if (screen) {
-          router.push(screen as Parameters<typeof router.push>[0]);
-        } else {
-          router.push('/(tabs)/notifications');
-        }
+        open(data?.screen as string | undefined);
       });
 
     return () => {
       notificationResponseListener.current?.remove();
     };
-  }, [router]);
+  }, [router, navigatorReady]);
 
   return null;
 }
