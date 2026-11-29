@@ -20,7 +20,7 @@
  * on the modern Expo Modules API, which supports both architectures.
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Platform, Alert, InteractionManager } from 'react-native';
+import { Platform, Alert } from 'react-native';
 import { useShareIntentContext } from 'expo-share-intent';
 import { useRouter, useRootNavigationState } from 'expo-router';
 import { useAuth } from '@clerk/expo';
@@ -44,6 +44,28 @@ import { IdentifyingOverlay } from '@/components/IdentifyingOverlay';
  * pipeline legitimately takes several seconds, but finite.
  */
 const IDENTIFY_DEADLINE_MS = 45_000;
+
+/**
+ * How long a COLD share waits before anything is mounted over the app.
+ *
+ * The first attempt at this used InteractionManager.runAfterInteractions,
+ * on the reasoning that it waits for the app to be busy doing nothing.
+ * It does not. Reading RN 0.81's implementation: the task is scheduled
+ * with setImmediate and runs as soon as `_interactionSet` is empty --
+ * and on a cold start nothing has registered an interaction handle yet,
+ * because handles come from things like navigation transitions that have
+ * not started. So it fired on the next tick and deferred nothing. The
+ * build shipped with it still crashed, which is what sent me to the
+ * source.
+ *
+ * This is a plain delay because the thing being waited for -- Fabric
+ * finishing the first mount of the whole navigator -- publishes no
+ * signal to wait on. It costs nothing: the identification request is
+ * already in flight by then (see the effect), so this delays only the
+ * overlay, against a pipeline that takes several seconds. If the answer
+ * arrives first the overlay is skipped entirely.
+ */
+const COLD_SETTLE_MS = 600;
 
 /** What identification produced, once it is done either way. */
 type Outcome =
@@ -133,16 +155,34 @@ export function ShareIntentHandler() {
   const deadlineRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /**
+   * Whether the share was already waiting when this mounted.
+   *
+   * useRef keeps its first argument from the first render only, so this
+   * is the value hasShareIntent had when the component appeared. A COLD
+   * share is already there -- the OS launched the app for it -- while a
+   * warm one arrives later, into an app that has been running. The two
+   * need different treatment and nothing else distinguishes them.
+   */
+  const wasColdShare = useRef(hasShareIntent);
+
+  /**
    * Which share is being worked on. A share that has been given up on must
    * not be able to reopen the overlay if its request finally answers, so the
    * identifier is bumped and late outcomes are dropped.
    */
   const runIdRef = useRef(0);
 
+  /** The delayed overlay, cancelled if the answer beats it. */
+  const overlayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const clearTimers = useCallback(() => {
     if (deadlineRef.current !== null) {
       clearTimeout(deadlineRef.current);
       deadlineRef.current = null;
+    }
+    if (overlayRef.current !== null) {
+      clearTimeout(overlayRef.current);
+      overlayRef.current = null;
     }
   }, []);
 
@@ -214,83 +254,56 @@ export function ShareIntentHandler() {
     if (handledRef.current === key) return;
     handledRef.current = key;
 
+    const cold = wasColdShare.current;
+
+    const run = (runIdRef.current += 1);
+    clearTimers();
+
+    /** Set as soon as there is an answer, so the overlay is not then shown. */
+    let answered = false;
+
+    /** Outcomes from a share already given up on are dropped. */
+    const report = (outcome: Outcome) => {
+      if (runIdRef.current !== run) return;
+      answered = true;
+      settle(outcome);
+    };
+
+    const finish = (m: GeminiMovieMatch[], title: string | null, src: string | null) =>
+      report({ ok: true, matches: m, listTitle: title, sourceUrl: src });
+
+    const fail = (message: string) => report({ ok: false, message });
+
     /**
-     * Everything that follows is work on the view tree, and none of it
-     * happens in this commit.
+     * The request goes out NOW, because it touches no views at all.
      *
-     * The crash this avoids is not a JavaScript error at all. It is a
-     * native Fabric mounting failure that kills the process:
-     *
-     *   RetryableMountingLayerException: Unable to find viewState for tag N
-     *     at SurfaceMountingManager.addViewAt
-     *
-     * A cold share used to do two things at once: replace the navigation
-     * stack, and make a Modal visible. Both churn the view tree, a Modal
-     * gets a surface of its own, and the mounting instructions for that
-     * new surface can then name a view the navigation has already moved.
-     * addViewAt cannot find it and the exception is fatal rather than
-     * soft. It is an upstream race -- react-native #38743 and #55177 --
-     * so it can only be kept out of, not fixed here.
-     *
-     * Only ever on a cold start, which is what made it look like a bug
-     * about the share: a warm app has already built its tabs, so
-     * router.replace is a cheap swap rather than the first mount of the
-     * whole navigator, and there is nothing in flight to collide with.
-     *
-     * So the first frames are allowed to finish, then the navigation
-     * happens, then the overlay appears a frame after that. Dedupe has
-     * already run above, so a redelivered intent cannot start a second
-     * one of these.
+     * This is the reordering that makes the rest free. What crashes is
+     * mounting things, not asking the server a question, so the question
+     * is asked immediately and only the mounting waits.
      */
-    let fallback: ReturnType<typeof setTimeout> | null = null;
-    let started = false;
+    deadlineRef.current = setTimeout(() => {
+      fail('That is taking longer than it should. Check your connection and share it again.');
+      // The request is still out there and cannot be called off from here,
+      // so this run is retired instead: whatever it returns is stale.
+      runIdRef.current += 1;
+    }, IDENTIFY_DEADLINE_MS);
 
-    /** The request, the overlay and the deadline. One frame after the nav. */
-    const begin = () => {
-      setPendingKind(image ? 'image' : 'link');
-      setIsPending(true);
+    if (image) {
+      // The extension hands over a path, not the bytes, so this reads the
+      // file itself -- unlike the in-app picker, which returns base64
+      // directly. Guarded on size because base64 inflates a file by about
+      // a third and the server refuses anything beyond its own ceiling: a
+      // screenshot is a megabyte or two, but a full-resolution photo from
+      // a library can be far more, and "too large" is a better answer
+      // than a failed upload.
+      const MAX_SHARED_IMAGE_BYTES = 10 * 1024 * 1024;
+      const mimeType = supportedMimeType(image.mimeType);
 
-      const run = (runIdRef.current += 1);
-      clearTimers();
-
-      /** Outcomes from a share already given up on are dropped. */
-      const report = (outcome: Outcome) => {
-        if (runIdRef.current !== run) return;
-        settle(outcome);
-      };
-
-      const finish = (m: GeminiMovieMatch[], title: string | null, src: string | null) =>
-        report({ ok: true, matches: m, listTitle: title, sourceUrl: src });
-
-      const fail = (message: string) => report({ ok: false, message });
-
-      deadlineRef.current = setTimeout(() => {
-        fail('That is taking longer than it should. Check your connection and share it again.');
-        // The request is still out there and cannot be called off from here,
-        // so this run is retired instead: whatever it returns is stale.
-        runIdRef.current += 1;
-      }, IDENTIFY_DEADLINE_MS);
-
-      if (image) {
-        // The extension hands over a path, not the bytes, so this reads the
-        // file itself -- unlike the in-app picker, which returns base64
-        // directly. Guarded on size because base64 inflates a file by about
-        // a third and the server refuses anything beyond its own ceiling: a
-        // screenshot is a megabyte or two, but a full-resolution photo from
-        // a library can be far more, and "too large" is a better answer
-        // than a failed upload.
-        const MAX_SHARED_IMAGE_BYTES = 10 * 1024 * 1024;
-        if (typeof image.size === 'number' && image.size > MAX_SHARED_IMAGE_BYTES) {
-          fail('That image is too large to read. Try a screenshot rather than a full-resolution photo.');
-          return;
-        }
-
-        const mimeType = supportedMimeType(image.mimeType);
-        if (!mimeType) {
-          fail('Film Locker can read JPEG, PNG, WebP and HEIC images. That file is a different format.');
-          return;
-        }
-
+      if (typeof image.size === 'number' && image.size > MAX_SHARED_IMAGE_BYTES) {
+        fail('That image is too large to read. Try a screenshot rather than a full-resolution photo.');
+      } else if (!mimeType) {
+        fail('Film Locker can read JPEG, PNG, WebP and HEIC images. That file is a different format.');
+      } else {
         (async () => {
           const base64 = await new File(image.path).base64();
           return extractFromImageRef.current({
@@ -300,67 +313,71 @@ export function ShareIntentHandler() {
           // No source for an image: a screenshot has no post to go back to.
           .then((data) => finish(data.matches ?? [], data.listTitle ?? null, null))
           .catch(() => fail("Film Locker couldn't read films from that image. Try sharing again."));
-        return;
       }
-
+    } else {
       // Dry-run mode: identify films without saving to the DB.
       processLinkRef.current({ data: { url: url!, dryRun: true } })
         .then((data) => finish(data.matches ?? [], data.listTitle ?? null, url!))
         .catch(() => fail("Film Locker couldn't read this link. Try sharing again."));
-    };
+    }
 
     /**
-     * Navigate, then hand over to begin().
+     * No navigation on a cold share. This is the actual fix.
      *
-     * Runs exactly once, whichever of the two triggers below gets here
-     * first. Deferring work behind runAfterInteractions means trusting it
-     * to be called, and an animation that never settles would otherwise
-     * leave a share doing nothing at all, with nothing logged -- which is
-     * this codebase's most reliable kind of bug. The timer is the floor
-     * under that.
+     * The crash is a native Fabric mount failure:
+     *
+     *   RetryableMountingLayerException: Unable to find viewState for tag N
+     *     at SurfaceMountingManager.addViewAt
+     *
+     * It needs two things happening to the view tree at once. Replacing
+     * the navigation stack was one of them, and on a cold start it is the
+     * expensive one -- the tabs are being mounted for the very first time,
+     * so `replace` is not a swap between built screens but a rebuild of
+     * the lot. Deferring it was not enough (see COLD_SETTLE_MS), so it is
+     * simply not done.
+     *
+     * Nothing is lost that matters. The point of going to the Films tab
+     * was to land somewhere sensible after a share, and on a cold start
+     * the app has just opened on Home -- which is sensible. The overlay
+     * and the sheet open over whatever is on screen either way; the file
+     * already said as much where it caught the throw from this call.
+     *
+     * A warm share still navigates, because there the tabs exist, the
+     * replace is cheap, and the app could be on any screen at all when
+     * the share arrives.
      */
-    const go = () => {
-      if (started || !mountedRef.current) return;
-      started = true;
-
-      // Sharing into the app should land on the Films tab, where the
-      // in-app paste-link flow lives, rather than wherever the app
-      // happened to be when the OS launched it.
-      //
-      // Still guarded as well as deferred: a throw here runs in a callback
-      // with nothing above it to catch, and opening on the wrong tab is a
-      // blemish where dying on launch is not.
+    if (!cold) {
       try {
         router.replace('/(tabs)/watchlist');
       } catch {
-        // Wherever the app already was is perfectly usable -- the overlay
-        // and sheet open over whatever is on screen.
+        // Wherever the app already was is perfectly usable.
       }
+    }
 
-      // A frame later, so the navigation's mount work is committed before
-      // a second surface is asked for.
-      requestAnimationFrame(() => {
-        if (mountedRef.current) begin();
-      });
+    /**
+     * And the overlay waits, on a cold start, for the first mount to be
+     * over -- or never appears, if the answer arrives first.
+     */
+    const showOverlay = () => {
+      if (runIdRef.current !== run || answered || !mountedRef.current) return;
+      setPendingKind(image ? 'image' : 'link');
+      setIsPending(true);
     };
 
-    InteractionManager.runAfterInteractions(go);
-    fallback = setTimeout(go, 1500);
+    if (cold) {
+      overlayRef.current = setTimeout(showOverlay, COLD_SETTLE_MS);
+    } else {
+      showOverlay();
+    }
 
-    // Deliberately no cleanup cancelling those two.
+    // Deliberately no cleanup cancelling that timer.
     //
-    // Cancelling on cleanup is the obvious thing and it is wrong here.
-    // This effect's deps include `shareIntent`, a context value whose
-    // identity can change while the share itself has not; the re-run
-    // then stops at the dedupe above, having already cancelled the work
-    // the previous run scheduled. The share would do nothing at all,
-    // silently, which is a worse bug than the crash and much harder to
-    // notice.
-    //
-    // Nothing leaks by leaving them. `go` runs once -- `started` sees to
-    // that -- and checks mountedRef first, so after an unmount both
-    // triggers are no-ops. The dedupe is what guarantees only one `go`
-    // is ever scheduled per share, not the cleanup.
+    // This effect depends on `shareIntent`, a context value whose identity
+    // can change while the share itself has not, and the re-run stops at
+    // the dedupe above -- so cancelling here would leave a share with no
+    // overlay at all, silently, which is the kind of bug this codebase
+    // keeps producing. showOverlay checks the run id, the answer and the
+    // mount before it does anything, so an orphaned timer is a no-op.
   }, [hasShareIntent, shareIntent, navigatorReady, authLoaded]);
 
   // Receiving the intent failed at the native level — show an error so the
