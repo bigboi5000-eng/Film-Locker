@@ -141,6 +141,20 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      /**
+       * Back walks back through the tabs you have actually visited, and
+       * stops at Home.
+       *
+       * The default is 'firstRoute', which jumps straight to Home from
+       * wherever you are — so Home → Feed → Community answered one back
+       * press by skipping Feed entirely, which is not where you were.
+       * 'history' retraces the route, and because Home is the first tab
+       * it is always the last stop before the app exits.
+       *
+       * Set explicitly rather than left to the default, since the default
+       * is the navigator's choice and this is ours.
+       */
+      backBehavior="history"
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.primary,

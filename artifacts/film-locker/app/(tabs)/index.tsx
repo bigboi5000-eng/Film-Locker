@@ -38,6 +38,7 @@ import { FilmDetailModal } from '@/components/FilmDetailModal';
 import { LoadError } from '@/components/LoadError';
 import { useWatchedTitles, useLockerStatusByTitle, titleKey, asMediaType } from '@/hooks/useLockerTitles';
 import { SearchKindFilter, filterByKind } from '@/components/SearchKindFilter';
+import { useBackDismiss } from '@/hooks/useBackDismiss';
 import type { MediaFilter } from '@/components/FilterBar';
 import { SearchResultRow } from '@/components/SearchResultRow';
 import { PlaylistCard } from '@/components/PlaylistCard';
@@ -207,6 +208,23 @@ export default function HomeScreen() {
    * choice is visible rather than mysterious.
    */
   const [searchKind, setSearchKind] = useState<MediaFilter | undefined>(undefined);
+
+  /**
+   * What the back gesture closes here, nearest layer first.
+   *
+   * Home is the first tab, so an unhandled back press exits the app --
+   * which is right when you are looking at Home, and badly wrong when you
+   * are looking at search results that back ought to be dismissing. The
+   * film sheet and the share sheet are Modals and handle their own back
+   * press, so they are not listed.
+   *
+   * Keyed on the raw box, not on a search being live: one character typed
+   * is still something back should take away rather than quit over.
+   */
+  useBackDismiss([
+    { when: tools.aiOpen, dismiss: tools.toggleAi },
+    { when: searchQuery.length > 0, dismiss: () => setSearchQuery('') },
+  ]);
 
   /**
    * Open a recommendation in the usual detail sheet.

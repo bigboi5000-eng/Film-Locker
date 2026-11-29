@@ -41,6 +41,7 @@ import { useWatchedTitles, titleKey, asMediaType } from '@/hooks/useLockerTitles
 import { FilmDetailModal } from '@/components/FilmDetailModal';
 import { FilterBar, FilterState, applyFilters, countNoun, type MediaFilter } from '@/components/FilterBar';
 import { SearchKindFilter, filterByKind } from '@/components/SearchKindFilter';
+import { useBackDismiss } from '@/hooks/useBackDismiss';
 import { applySort, defaultSortFor, type SortState } from '@/components/SortSheet';
 import { ShareFilmSheet } from '@/components/ShareFilmSheet';
 import { confirmDestructive } from '@/lib/confirm';
@@ -225,6 +226,19 @@ export default function WatchlistScreen() {
   const debouncedQuery = useDebounce(searchQuery.trim(), SEARCH_DEBOUNCE_MS);
   const isSearchActive =
     debouncedQuery.length >= 2 && !looksLikeUrl(debouncedQuery) && !looksLikeSentence(debouncedQuery);
+
+  /**
+   * What the back gesture closes here, nearest layer first. Same reasoning
+   * as Home: a search and the recommendation bar are component state, so
+   * the navigator does not know they are open and back would otherwise
+   * jump the whole tab.
+   *
+   * The filter sheet is a Modal and closes itself.
+   */
+  useBackDismiss([
+    { when: tools.aiOpen, dismiss: tools.toggleAi },
+    { when: searchQuery.length > 0, dismiss: () => setSearchQuery('') },
+  ]);
 
   // The locker is this user's own films — nothing to fetch without an
   // account, and it would 401 on every render for a guest.
