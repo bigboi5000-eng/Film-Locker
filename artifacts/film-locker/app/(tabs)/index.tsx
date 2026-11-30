@@ -335,6 +335,20 @@ export default function HomeScreen() {
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <ScrollView
         showsVerticalScrollIndicator={false}
+        /*
+          Without this, the first tap on a search result is spent closing
+          the keyboard and the film does not open until the second.
+          React Native's default is "never": while a keyboard is up, a tap
+          anywhere in a scroll view is consumed by dismissing it, and the
+          touch never reaches the child. "handled" dismisses the keyboard
+          AND lets the row take the tap, so one tap does what it looks
+          like it does.
+
+          Every other scrollable in this app already sets it. This one was
+          the exception, and it is the one under the search box people
+          actually type into.
+        */
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
