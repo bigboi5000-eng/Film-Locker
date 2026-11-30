@@ -93,6 +93,15 @@ node dist/scripts/inspect-instagram.mjs "https://www.instagram.com/reel/XXXX/"
 
 # Backfill genres, runtime and credits for films saved before enrichment.
 node dist/scripts/enrich-all.mjs
+
+# Who has written in, and what they said. The sender has always been
+# recorded -- POST /feedback stores their Clerk id and a snapshot of their
+# email -- but there is no admin screen, so without this the only copy you
+# ever see is the notification email. And sendEmail never throws, so a
+# missing RESEND_API_KEY or an unverified sending domain looks exactly like
+# nobody having sent anything.
+node dist/scripts/read-feedback.mjs          # the last 20
+node dist/scripts/read-feedback.mjs 100      # the last 100
 ```
 
 A new script placed in that directory is picked up by the build
