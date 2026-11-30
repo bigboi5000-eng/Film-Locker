@@ -20,8 +20,11 @@ router.post("/feedback", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
+  // The username as well as the email. An email alone does not always
+  // say who somebody is -- a role address, or the account made for the
+  // store reviewers, collides with the inbox this notification lands in.
   const [user] = await db
-    .select({ email: usersTable.email })
+    .select({ email: usersTable.email, username: usersTable.username })
     .from(usersTable)
     .where(eq(usersTable.clerkId, clerkUserId));
 
@@ -32,7 +35,15 @@ router.post("/feedback", requireAuth, async (req, res): Promise<void> => {
     .values({ userId: clerkUserId, userEmail, message: body.data.message })
     .returning();
 
-  void sendFeedbackEmail({ fromUserEmail: userEmail, message: body.data.message });
+  // Best-effort, and the row above is already saved, so a mail failure
+  // loses nothing. sendEmail never throws; the catch is belt and braces
+  // against anything upstream of it.
+  void sendFeedbackEmail({
+    fromUserEmail: userEmail,
+    fromUsername: user?.username ?? null,
+    fromClerkId: clerkUserId,
+    message: body.data.message,
+  }).catch((err) => console.warn("[feedback] notification email failed", err));
 
   res.status(201).json(
     SubmitFeedbackResponse.parse({ id: inserted.id, createdAt: inserted.createdAt })

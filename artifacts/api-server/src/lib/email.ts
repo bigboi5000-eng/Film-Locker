@@ -56,10 +56,37 @@ async function sendEmail(opts: { subject: string; text: string; replyTo?: string
   }
 }
 
-export function sendFeedbackEmail(opts: { fromUserEmail: string; message: string }): Promise<void> {
+/**
+ * Who wrote in, and what they said.
+ *
+ * The username leads, with the email after it, because the email on its
+ * own turned out to be a weak way to tell people apart. The account made
+ * for the App Store and Play reviewers uses the support address, so its
+ * feedback arrived titled "feedback from hello@film-locker.com" into the
+ * hello@film-locker.com inbox and read as though the mailbox had written
+ * to itself. Any shared or role address does the same.
+ *
+ * The Clerk id goes in the body rather than the subject: it is what
+ * read-feedback.mjs and the database are keyed on, so it is the thing to
+ * search for when following something up, but it is unreadable and has no
+ * business in a subject line.
+ */
+export function sendFeedbackEmail(opts: {
+  fromUserEmail: string;
+  fromUsername: string | null;
+  fromClerkId: string;
+  message: string;
+}): Promise<void> {
+  const who = opts.fromUsername ? `@${opts.fromUsername}` : opts.fromUserEmail;
+  const lines = [
+    `From: ${opts.fromUsername ? `@${opts.fromUsername} <${opts.fromUserEmail}>` : opts.fromUserEmail}`,
+    `Account: ${opts.fromClerkId}`,
+    "",
+    opts.message,
+  ];
   return sendEmail({
-    subject: `Film Locker feedback from ${opts.fromUserEmail}`,
-    text: opts.message,
+    subject: `Film Locker feedback from ${who}`,
+    text: lines.join("\n"),
     replyTo: opts.fromUserEmail,
   });
 }
