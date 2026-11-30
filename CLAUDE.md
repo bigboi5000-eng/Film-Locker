@@ -23,6 +23,12 @@ file is about working *in* the repo.
 - The mobile app is **not** deployed by a push. It ships in an EAS build,
   so a client-side change needs a new build in a tester's hands; a
   server-side change reaches everyone as soon as it deploys.
+- **Do not start a build unless asked.** Committing and merging a client
+  change is not a reason to kick off a build workflow. Builds take twenty
+  to forty minutes on the runner, the EAS allowance is finite, and a
+  tester would rather be handed one build with six fixes in it than six
+  builds with one each. Land the work, say it is ready, and let whoever
+  is testing decide when a build is worth their time.
 
 ## Client/server compatibility
 
