@@ -144,6 +144,42 @@ means a new store release.
   App Store Connect stops asking on every upload.
 - **Rate limiting**, and production error messages that don't leak internals.
 
+### Play Console: the two "needs attention" warnings
+
+**DEX code optimization / Obfuscation 1%** — ours, and fixed. R8 was
+never switched on, so the bundle shipped unobfuscated. `app.json` now
+sets `enableMinifyInReleaseBuilds` on `expo-build-properties`. Both EAS
+profiles are release builds, so the preview APK is minified too, which
+is the only reason it can be tested before a production upload.
+
+Treat the first minified build as suspect. R8 renames and strips by
+reflection-blind static analysis, so anything reached reflectively can
+vanish — and it breaks only in release builds, never in development.
+Exercise the whole app on the APK before uploading an `.aab`. If
+something breaks, add keep rules through `extraProguardRules` on the
+same plugin rather than turning minification back off.
+`enableShrinkResourcesInReleaseBuilds` is deliberately NOT set: it is a
+separate risk and Play's warning is about DEX, not resources.
+
+**Deprecated edge-to-edge APIs** — not ours, and not fixable here. The
+app sets no `androidStatusBar`, no `androidNavigationBar` and no
+`edgeToEdgeEnabled`, and calls none of the deprecated APIs. The
+references Play's scanner found are all in dependencies:
+
+| Package | What it calls |
+|---|---|
+| `react-native-keyboard-controller` | `WindowCompat.setDecorFitsSystemWindows` |
+| `react-native-reanimated` | `WindowCompat.setDecorFitsSystemWindows` |
+| `react-native-screens` | `setStatusBarColor`, `setNavigationBarColor` |
+
+The react-native-screens ones are in its `paper/` tree — the old
+architecture's generated view managers, compiled in but unused, since
+this app runs the New Architecture. Play's scan reads symbols, not
+reachability, so it flags them anyway. The fix is upstream releases, so
+check these packages when the deadline nears rather than hunting through
+app code. Expo SDK 54 enables edge-to-edge unconditionally on Android 16
+(which this app targets), so there is nothing to opt into either.
+
 ### 5.1.1(v) — registration walls, rejected three times
 
 The same guideline came back three times, each time for a different wall,
