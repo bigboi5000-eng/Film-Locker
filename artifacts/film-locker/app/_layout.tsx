@@ -23,6 +23,7 @@ import { ThemeProvider } from '@/components/ThemeProvider';
 import { useColors, useIsDark } from '@/hooks/useColors';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setBaseUrl, setAuthTokenGetter, setAuthStateDescriber, ApiError } from '@workspace/api-client-react';
 import { registerForPushNotificationsAsync } from '@/lib/pushNotifications';
 import { customFetch } from '@workspace/api-client-react';
@@ -97,6 +98,27 @@ function useRefetchOnForeground(): void {
     return () => sub.remove();
   }, []);
 }
+
+/**
+ * The notification response this app has already acted on.
+ *
+ * getLastNotificationResponseAsync does not mean "the app was launched by
+ * tapping this". It returns the most recently RECEIVED response and keeps
+ * returning it, for as long as the OS holds it -- so once anybody has
+ * ever tapped a notification, every subsequent cold start resolved it and
+ * navigated. Since most of our notifications carry no `screen`, that
+ * meant the fallback: the Community tab, on every single cold launch.
+ *
+ * Which is what a cold share landed on. The share stopped navigating
+ * (see ShareIntentHandler -- it caused a native mount crash), and the
+ * moment it did, this was left as the only thing steering, so the sheet
+ * opened over Community instead of Home.
+ *
+ * So the identifier of whatever has been acted on is written down, by
+ * both the cold-start path and the live listener, and a response that
+ * matches it is a repeat rather than an instruction.
+ */
+const HANDLED_NOTIFICATION_KEY = 'lastHandledNotificationResponse';
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
 
@@ -225,15 +247,29 @@ function PushNotificationManager() {
       }
     };
 
-    // Cold-start: check if the app was opened by tapping a notification
+    /** Note that a response has been acted on, so it is not acted on twice. */
+    const remember = (id: string) =>
+      AsyncStorage.setItem(HANDLED_NOTIFICATION_KEY, id).catch(() => {
+        // Worst case it is handled once more on the next cold start.
+      });
+
+    // Cold-start: did the app actually get opened by tapping a
+    // notification, or is this the same answer we were given last time?
     if (!coldStartChecked.current) {
       coldStartChecked.current = true;
-      Notifications.getLastNotificationResponseAsync()
-        .then((response) => {
-          if (!response) return;
-          const data = response.notification.request.content.data as Record<string, unknown>;
-          open(data?.screen as string | undefined);
-        })
+      (async () => {
+        const response = await Notifications.getLastNotificationResponseAsync();
+        if (!response) return;
+
+        const id = response.notification.request.identifier;
+        const alreadyHandled = await AsyncStorage.getItem(HANDLED_NOTIFICATION_KEY);
+        // The same response as last launch: it is being replayed, not sent.
+        if (alreadyHandled === id) return;
+
+        await remember(id);
+        const data = response.notification.request.content.data as Record<string, unknown>;
+        open(data?.screen as string | undefined);
+      })()
         // Was a bare .then(). A rejection here is not worth a crash and
         // not worth silence either.
         .catch((err) => console.warn('[push] could not read the launch notification', err));
@@ -242,6 +278,11 @@ function PushNotificationManager() {
     // Live listener: handles taps while app is running (foreground/background)
     notificationResponseListener.current =
       Notifications.addNotificationResponseReceivedListener((response) => {
+        // Recorded here as well. A notification tapped while the app is
+        // running is still the "most recent response" the next time the
+        // app starts cold, so without this the trip to Community would
+        // simply happen one launch later instead.
+        void remember(response.notification.request.identifier);
         const data = response.notification.request.content.data as Record<string, unknown>;
         open(data?.screen as string | undefined);
       });
