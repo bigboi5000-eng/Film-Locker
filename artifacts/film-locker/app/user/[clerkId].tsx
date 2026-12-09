@@ -491,7 +491,22 @@ export default function UserProfileScreen() {
 
         {shownWatched && shownWatched.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Recently watched</Text>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>Recently watched</Text>
+              {/* Same bar as the Watched tile: mutual follow, or yourself.
+                  Reaching the section at all implies it, but the gate is
+                  repeated rather than assumed -- the two are decided in
+                  different places and should not quietly disagree. */}
+              {((isSelf && !preview) || isFilmPal) && (
+                <TouchableOpacity
+                  onPress={() => setFilmsSheet('watched')}
+                  hitSlop={10}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.seeAll}>See all {stats.watchedCount}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
             <FlatList
               data={shownWatched}
               horizontal
@@ -512,7 +527,22 @@ export default function UserProfileScreen() {
 
         {shownWatchlist && shownWatchlist.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Watchlist</Text>
+            {/* "See all" beside the heading as well as on the stat tile.
+                The tile opened the full list already, but a number in a
+                row of four numbers does not look like a way in -- so a
+                visitor who wanted more than the first few films had to
+                guess. The strip they are already looking at is where the
+                question occurs to them. */}
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>Watchlist</Text>
+              <TouchableOpacity
+                onPress={() => setFilmsSheet('watchlist')}
+                hitSlop={10}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.seeAll}>See all {stats.watchlistCount}</Text>
+              </TouchableOpacity>
+            </View>
             <FlatList
               data={shownWatchlist}
               horizontal
@@ -730,6 +760,20 @@ const makeStyles = (c: Palette) => StyleSheet.create({
 
   section: { marginTop: 28 },
   sectionTitle: { fontSize: 15, fontFamily: 'Inter_700Bold', color: c.text, paddingHorizontal: 20, marginBottom: 12 },
+  /* Heading and its "see all" on one line. The title keeps its own
+     paddingHorizontal, so this row pads only on the right. */
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingRight: 20,
+  },
+  seeAll: {
+    fontSize: 13,
+    fontFamily: 'Inter_600SemiBold',
+    color: c.primary,
+    marginBottom: 12,
+  },
   horizontalList: { paddingHorizontal: 20, gap: 12 },
   emptyText: { fontSize: 14, fontFamily: 'Inter_400Regular', color: c.textFaint, paddingHorizontal: 20 },
   quietText: {
