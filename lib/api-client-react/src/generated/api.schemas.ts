@@ -770,9 +770,25 @@ export interface ConversationsResponse {
   unreadCount: number;
 }
 
+/**
+ * The viewer's own follow on the other person, which is what decides whether they are offered a Follow button, told a request is already waiting, or told the other person has yet to follow back. Deliberately only the viewer's direction: the other person's follow state is theirs, and saying "they do not follow you" is already as much as is needed.
+ */
+export type NotificationThreadResponseYourFollow = typeof NotificationThreadResponseYourFollow[keyof typeof NotificationThreadResponseYourFollow];
+
+
+export const NotificationThreadResponseYourFollow = {
+  none: 'none',
+  pending: 'pending',
+  accepted: 'accepted',
+} as const;
+
 export interface NotificationThreadResponse {
   sender?: NotificationUser | null;
   feed: ConversationFeedItem[];
+  /** Whether the viewer may send into this thread, i.e. whether the two are Film Pals. The screen used to show its composer to everyone and let the send fail with a 403, which told the person nothing and gave them nothing to do about it. */
+  canMessage: boolean;
+  /** The viewer's own follow on the other person, which is what decides whether they are offered a Follow button, told a request is already waiting, or told the other person has yet to follow back. Deliberately only the viewer's direction: the other person's follow state is theirs, and saying "they do not follow you" is already as much as is needed. */
+  yourFollow: NotificationThreadResponseYourFollow;
 }
 
 export interface UserProfile {

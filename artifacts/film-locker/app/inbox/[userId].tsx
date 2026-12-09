@@ -16,13 +16,16 @@ import {
   useGetNotificationThread,
   useSendConversationMessage,
   useAddMovie,
+  useFollowUser,
   getGetNotificationThreadQueryKey,
   getGetConversationsQueryKey,
+  getGetFollowsQueryKey,
   getListMoviesQueryKey,
   type ConversationFeedItem,
   type ConversationMessageContent,
 } from '@workspace/api-client-react';
 import { FilmDetailModal } from '@/components/FilmDetailModal';
+import { describeApiError } from '@/lib/apiErrors';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
 import { LockerBadge } from '@/components/LockerBadge';
@@ -583,23 +586,63 @@ export default function InboxThreadScreen() {
 
   const { mutateAsync: sendMessage } = useSendConversationMessage();
   const { mutateAsync: addMovie } = useAddMovie();
+  const { mutateAsync: followUser } = useFollowUser();
+  const [following, setFollowing] = useState(false);
 
   const feed = data?.feed ?? [];
   const feedDesc = [...feed].reverse(); // inverted FlatList wants newest-first
   const sender = data?.sender;
+  /**
+   * Whether this thread can be written in.
+   *
+   * Messaging is Film Pals only -- an accepted follow BOTH ways -- while
+   * recommending a film needs only a one-way follow. So the person on the
+   * receiving end of a recommendation from somebody they do not follow
+   * can be sent films and cannot answer, which is a reasonable rule and
+   * was a baffling experience: the composer was shown to everybody and
+   * the send failed with "Could not send that".
+   *
+   * Defaults to true while the thread is still loading, so the composer
+   * does not flicker into a follow prompt and back for the usual case.
+   */
+  const canMessage = data?.canMessage ?? true;
+  const yourFollow = data?.yourFollow ?? 'none';
   const displayName = sender?.username ?? username ?? 'User';
   const initials = (sender?.displayInitials || displayName).slice(0, 5).toUpperCase();
   const recommendationCount = feed.filter((f) => f.type === 'recommendation').length;
 
+  // Both openers are no-ops without permission. Swiping a card to reply
+  // reaches the first of these, so gating only the composer BAR would
+  // still leave a way to open a panel that cannot send.
   const openReplyTo = useCallback((item: ConversationFeedItem) => {
+    if (!canMessage) return;
     setReplyTarget({ id: item.id, filmTitle: item.filmTitle ?? '' });
     setComposerOpen(true);
-  }, []);
+  }, [canMessage]);
 
   const openStandalone = useCallback(() => {
+    if (!canMessage) return;
     setReplyTarget(null);
     setComposerOpen(true);
-  }, []);
+  }, [canMessage]);
+
+  /** Follow them back, which is what turns this thread into a conversation. */
+  const handleFollowBack = useCallback(async () => {
+    if (!userId) return;
+    setFollowing(true);
+    try {
+      await followUser({ data: { followeeId: userId } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getGetNotificationThreadQueryKey(userId) }),
+        queryClient.invalidateQueries({ queryKey: getGetFollowsQueryKey() }),
+      ]);
+    } catch (err) {
+      const d = describeApiError(err, { action: 'follow this person' });
+      Alert.alert(d.title, d.message);
+    } finally {
+      setFollowing(false);
+    }
+  }, [userId, followUser, queryClient]);
 
   const handleSelect = useCallback(
     async (content: ConversationMessageContent) => {
@@ -615,8 +658,12 @@ export default function InboxThreadScreen() {
         await queryClient.invalidateQueries({ queryKey: getGetConversationsQueryKey() });
         setComposerOpen(false);
         setReplyTarget(null);
-      } catch {
-        Alert.alert('Error', 'Could not send that.');
+      } catch (err) {
+        // The server says exactly what is wrong -- "You can only message
+        // Film Pals -- people you follow who follow you back" -- and this
+        // used to replace it with "Could not send that".
+        const d = describeApiError(err, { action: 'send that message' });
+        Alert.alert(d.title, d.message);
       } finally {
         setSending(false);
       }
@@ -720,14 +767,44 @@ export default function InboxThreadScreen() {
         />
       )}
 
-      {/* Standalone composer bar — lets either person send a canned
-          message even when no recommendation exists between them yet. */}
-      <View style={[styles.composerBar, { paddingBottom: composerOpen ? 10 : insets.bottom + 10 }]}>
-        <TouchableOpacity style={styles.composerBtn} onPress={openStandalone} activeOpacity={0.8}>
-          <Ionicons name="happy-outline" size={16} color={colors.textMuted} style={{ marginRight: 8 }} />
-          <Text style={styles.composerBtnText}>Send a message…</Text>
-        </TouchableOpacity>
-      </View>
+      {/* Either the composer, or why there isn't one.
+          A bar that opens a panel that cannot send is worse than no bar:
+          it reads as the app being broken rather than as a rule. */}
+      {canMessage ? (
+        /* Standalone composer bar — lets either person send a canned
+           message even when no recommendation exists between them yet. */
+        <View style={[styles.composerBar, { paddingBottom: composerOpen ? 10 : insets.bottom + 10 }]}>
+          <TouchableOpacity style={styles.composerBtn} onPress={openStandalone} activeOpacity={0.8}>
+            <Ionicons name="happy-outline" size={16} color={colors.textMuted} style={{ marginRight: 8 }} />
+            <Text style={styles.composerBtnText}>Send a message…</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={[styles.palsBar, { paddingBottom: insets.bottom + 12 }]}>
+          <Ionicons name="people-outline" size={18} color={colors.primary} />
+          <Text style={styles.palsText}>
+            {yourFollow === 'accepted'
+              ? `You follow ${displayName}. You'll be able to message once they follow you back.`
+              : yourFollow === 'pending'
+                ? `Follow request sent. You'll be able to message once ${displayName} accepts and follows you back.`
+                : `Messages are between Film Pals — people who follow each other. Follow ${displayName} back to start a conversation.`}
+          </Text>
+          {yourFollow === 'none' && (
+            <TouchableOpacity
+              style={styles.palsBtn}
+              onPress={handleFollowBack}
+              activeOpacity={0.85}
+              disabled={following}
+            >
+              {following ? (
+                <ActivityIndicator size="small" color={colors.onColor} />
+              ) : (
+                <Text style={styles.palsBtnText}>Follow back</Text>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* Grows open beneath the bar, pushing the chat feed above it up —
           the "keyboard" panel itself. */}
@@ -834,6 +911,31 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   replyPreviewText: { fontSize: 11, fontFamily: 'Inter_500Medium', color: c.textMuted, flexShrink: 1 },
   replyPreviewTextMine: { color: c.primarySofter },
 
+  palsBar: {
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 24,
+    paddingTop: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: c.border,
+    backgroundColor: c.background,
+  },
+  palsText: {
+    fontSize: 13,
+    fontFamily: 'Inter_400Regular',
+    color: c.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  palsBtn: {
+    backgroundColor: c.primary,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 28,
+    minWidth: 150,
+    alignItems: 'center',
+  },
+  palsBtnText: { fontSize: 14, fontFamily: 'Inter_600SemiBold', color: c.onColor },
   composerBar: {
     paddingHorizontal: 16, paddingTop: 10,
     borderTopWidth: 1, borderTopColor: c.border,

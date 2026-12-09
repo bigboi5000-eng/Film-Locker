@@ -1118,12 +1118,14 @@ export const GetNotificationThreadResponse = zod.object({
   "replyToFilmTitle": zod.string().nullish().describe('Denormalized title of the film this message replies to, if any'),
   "playlistId": zod.number().nullish().describe('Present when type is \"playlist\" — the list that was sent.'),
   "playlistName": zod.string().nullish().describe('Denormalized name of the sent playlist, so the thread reads without a second request. It is the name as it stands now, not as it was when sent — a renamed list shows its current name, which is what the recipient will find when they open it.\n')
-}).describe('One entry in a merged, chronological chat feed between two users — a film recommendation, a reaction\/message, or a playlist somebody sent, distinguished by \"type\".\n'))
+}).describe('One entry in a merged, chronological chat feed between two users — a film recommendation, a reaction\/message, or a playlist somebody sent, distinguished by \"type\".\n')),
+  "canMessage": zod.boolean().describe('Whether the viewer may send into this thread, i.e. whether the two are Film Pals. The screen used to show its composer to everyone and let the send fail with a 403, which told the person nothing and gave them nothing to do about it.\n'),
+  "yourFollow": zod.enum(['none', 'pending', 'accepted']).describe('The viewer\'s own follow on the other person, which is what decides whether they are offered a Follow button, told a request is already waiting, or told the other person has yet to follow back. Deliberately only the viewer\'s direction: the other person\'s follow state is theirs, and saying \"they do not follow you\" is already as much as is needed.\n')
 })
 
 
 /**
- * @summary Send a reaction/message to a user from the fixed vocabulary — either a reply to a specific film recommendation (replyToNotificationId) or a standalone message. Allowed regardless of whether a recommendation exists, as long as a follow relationship exists in either direction.
+ * @summary Send a reaction/message to a user from the fixed vocabulary — either a reply to a specific film recommendation (replyToNotificationId) or a standalone message. Allowed regardless of whether a recommendation exists, but only between Film Pals: an accepted follow in BOTH directions. A one-way follow is enough to RECOMMEND a film and is not enough to message, so the recipient of a recommendation from somebody they do not follow cannot reply until they follow back.
 
  */
 export const SendConversationMessageParams = zod.object({

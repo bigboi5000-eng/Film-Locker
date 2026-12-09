@@ -2476,7 +2476,7 @@ export const getSendConversationMessageUrl = (userId: string,) => {
 }
 
 /**
- * @summary Send a reaction/message to a user from the fixed vocabulary — either a reply to a specific film recommendation (replyToNotificationId) or a standalone message. Allowed regardless of whether a recommendation exists, as long as a follow relationship exists in either direction.
+ * @summary Send a reaction/message to a user from the fixed vocabulary — either a reply to a specific film recommendation (replyToNotificationId) or a standalone message. Allowed regardless of whether a recommendation exists, but only between Film Pals: an accepted follow in BOTH directions. A one-way follow is enough to RECOMMEND a film and is not enough to message, so the recipient of a recommendation from somebody they do not follow cannot reply until they follow back.
 
  */
 export const sendConversationMessage = async (userId: string,
@@ -2526,7 +2526,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SendConversationMessageMutationError = ErrorType<void>
 
     /**
- * @summary Send a reaction/message to a user from the fixed vocabulary — either a reply to a specific film recommendation (replyToNotificationId) or a standalone message. Allowed regardless of whether a recommendation exists, as long as a follow relationship exists in either direction.
+ * @summary Send a reaction/message to a user from the fixed vocabulary — either a reply to a specific film recommendation (replyToNotificationId) or a standalone message. Allowed regardless of whether a recommendation exists, but only between Film Pals: an accepted follow in BOTH directions. A one-way follow is enough to RECOMMEND a film and is not enough to message, so the recipient of a recommendation from somebody they do not follow cannot reply until they follow back.
 
  */
 export const useSendConversationMessage = <TError = ErrorType<void>,

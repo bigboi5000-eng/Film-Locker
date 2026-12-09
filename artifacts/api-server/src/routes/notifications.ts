@@ -719,7 +719,40 @@ router.get("/notifications/thread/:userId", requireAuth, async (req, res): Promi
     logger.warn({ err, otherUserId }, "failed to mark thread as read");
   });
 
-  res.json({ sender: sender ?? null, feed });
+  /**
+   * Whether this thread can be written in, and what to offer if not.
+   *
+   * The screen had no way to know. It showed its composer to everybody,
+   * the send failed with a 403, and the client turned that into "Could
+   * not send that" -- so somebody who had just been recommended a film by
+   * a person they do not follow was told nothing about why they could not
+   * answer, and given nothing to do about it.
+   *
+   * Only the viewer's own follow direction goes out. Whether the OTHER
+   * person follows them is the other person's business, and "they have
+   * not followed you back" is already everything the screen needs to say.
+   */
+  const [canMessage, [yourFollowRow]] = await Promise.all([
+    areFilmPals(clerkUserId, otherUserId),
+    db
+      .select({ status: followsTable.status })
+      .from(followsTable)
+      .where(
+        and(
+          eq(followsTable.followerId, clerkUserId),
+          eq(followsTable.followeeId, otherUserId)
+        )
+      ),
+  ]);
+
+  const yourFollow =
+    yourFollowRow?.status === "accepted"
+      ? "accepted"
+      : yourFollowRow?.status === "pending"
+        ? "pending"
+        : "none";
+
+  res.json({ sender: sender ?? null, feed, canMessage, yourFollow });
 });
 
 // ── POST /notifications/thread/:userId/messages ───────────────────────────────
