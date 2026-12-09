@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { webInputReset } from '@/lib/webInputReset';
-import { PlaylistCard } from '@/components/PlaylistCard';
+import { PlaylistCard, PLAYLIST_GRID_W } from '@/components/PlaylistCard';
 import { CreatePlaylistModal } from '@/components/CreatePlaylistModal';
 import { LoadError } from '@/components/LoadError';
 import { SignedOutGate } from '@/components/SignedOutGate';
@@ -191,6 +191,7 @@ export default function PlaylistsScreen() {
             renderItem={({ item }) => (
               <PlaylistCard
                 playlist={item}
+                width={PLAYLIST_GRID_W}
                 onPress={() => router.push({ pathname: '/playlist/[id]', params: { id: String(item.id) } })}
               />
             )}
@@ -206,6 +207,7 @@ export default function PlaylistsScreen() {
                       <PlaylistCard
                         key={`fl-${item.id}`}
                         playlist={item}
+                        width={PLAYLIST_GRID_W}
                         onPress={() => router.push({ pathname: '/playlist/[id]', params: { id: String(item.id) } })}
                       />
                     ))}
@@ -320,6 +322,7 @@ export default function PlaylistsScreen() {
                 renderItem={({ item }) => (
                   <PlaylistCard
                     playlist={item}
+                    width={PLAYLIST_GRID_W}
                     onPress={() => router.push({ pathname: '/playlist/[id]', params: { id: String(item.id) } })}
                   />
                 )}

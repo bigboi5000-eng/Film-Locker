@@ -23,7 +23,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SocialFeedView } from '@/components/SocialFeed';
-import { PlaylistCard } from '@/components/PlaylistCard';
+import { PlaylistCard, PLAYLIST_GRID_W } from '@/components/PlaylistCard';
 import { LoadError } from '@/components/LoadError';
 import {
   useSearchPublicPlaylists,
@@ -145,6 +145,7 @@ function GuestFeed() {
           renderItem={({ item }) => (
             <PlaylistCard
               playlist={item}
+              width={PLAYLIST_GRID_W}
               onPress={() =>
                 router.push({ pathname: '/playlist/[id]', params: { id: String(item.id) } })
               }
