@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   ActivityIndicator, Alert, Platform, ScrollView, Animated,
@@ -26,6 +26,7 @@ import {
 } from '@workspace/api-client-react';
 import { FilmDetailModal } from '@/components/FilmDetailModal';
 import { describeApiError } from '@/lib/apiErrors';
+import { suggestionsFor } from '@/lib/chatSuggestions';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
 import { LockerBadge } from '@/components/LockerBadge';
@@ -591,6 +592,27 @@ export default function InboxThreadScreen() {
 
   const feed = data?.feed ?? [];
   const feedDesc = [...feed].reverse(); // inverted FlatList wants newest-first
+
+  /**
+   * The two or three phrases that follow from whatever was last said.
+   *
+   * Everything this needs is already on screen: the newest item, who sent
+   * it, and -- for a recommendation -- whether the film is in the viewer's
+   * locker, which is what separates "Watched it!" from a silly offer.
+   */
+  const threadLocker = useLockerStatusByTitle();
+  const suggestions = useMemo(() => {
+    const latest = feed.length > 0 ? feed[feed.length - 1]! : null;
+    const status =
+      latest?.tmdbId != null
+        ? threadLocker.get(titleKey({ tmdbId: latest.tmdbId, mediaType: latest.mediaType })) ?? null
+        : null;
+    return suggestionsFor({
+      latest,
+      meId: myClerkId ?? undefined,
+      watched: status === 'watched',
+    });
+  }, [feed, threadLocker, myClerkId]);
   const sender = data?.sender;
   /**
    * Whether this thread can be written in.
@@ -767,6 +789,29 @@ export default function InboxThreadScreen() {
         />
       )}
 
+      {/* What follows from the last message. Additive: the composer's own
+          rows are untouched below, so a wrong guess here costs a tap. */}
+      {canMessage && !composerOpen && suggestions.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.suggestRow}
+        >
+          {suggestions.map((phrase) => (
+            <TouchableOpacity
+              key={phrase}
+              style={styles.suggestChip}
+              onPress={() => handleSelect(phrase)}
+              activeOpacity={0.8}
+              disabled={sending}
+            >
+              <Text style={styles.suggestChipText}>{phrase}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
+
       {/* Either the composer, or why there isn't one.
           A bar that opens a panel that cannot send is worse than no bar:
           it reads as the app being broken rather than as a rule. */}
@@ -911,6 +956,21 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   replyPreviewText: { fontSize: 11, fontFamily: 'Inter_500Medium', color: c.textMuted, flexShrink: 1 },
   replyPreviewTextMine: { color: c.primarySofter },
 
+  suggestRow: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    gap: 8,
+    alignItems: 'center',
+  },
+  suggestChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.primaryMid,
+    backgroundColor: c.primarySoft,
+  },
+  suggestChipText: { fontSize: 13, fontFamily: 'Inter_500Medium', color: c.primary },
   palsBar: {
     alignItems: 'center',
     gap: 10,
