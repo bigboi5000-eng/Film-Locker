@@ -20,6 +20,7 @@ import {
 } from "@workspace/db";
 import { UpdatePushTokenBody, ListMoviesResponse } from "@workspace/api-zod";
 import { requireAuth, type AuthedRequest } from "../middlewares/requireAuth";
+import { moderateText } from "../lib/moderateText";
 import { isBlockedEitherWay } from "../lib/blocks";
 import { resolveFilmCards, filmCardKey, type FilmCard } from "../lib/filmCards";
 import { deleteUserData } from "../lib/deleteUserData";
@@ -52,7 +53,37 @@ router.post("/users/sync", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const { email, avatarUrl, username } = parsed.data;
+  const { email, avatarUrl } = parsed.data;
+
+  /**
+   * The username Clerk supplies, kept only if it passes.
+   *
+   * This is the other way a name reaches the app, and the one nobody
+   * types into Film Locker: it is whatever the account was created with
+   * at Clerk, sent on first sign-in. The upsert below writes it on INSERT
+   * only, so this matters exactly once per account -- but once is enough
+   * for a name that then appears beside every comment it ever posts.
+   *
+   * A refusal here does NOT fail the request, which is the difference
+   * between this and every other call site. Sign-in must not break over a
+   * name: there is already a fallback that invents a clean one a few
+   * lines down, and falling into it is a strictly better outcome than a
+   * user who cannot get in. Same for the check being unavailable -- an
+   * unusable name is dropped rather than trusted.
+   */
+  let username = parsed.data.username ?? null;
+  if (username && username.trim()) {
+    try {
+      const verdict = await moderateText(username, "name");
+      if (!verdict.allowed) {
+        req.log.warn({ reason: verdict.reason }, "sync: refused the supplied username");
+        username = null;
+      }
+    } catch (err) {
+      req.log.error({ err }, "sync: could not check the username — generating one instead");
+      username = null;
+    }
+  }
 
   const [row] = await db
     .insert(usersTable)
@@ -154,6 +185,36 @@ router.put("/users/me", requireAuth, async (req, res): Promise<void> => {
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
     return;
+  }
+
+  /**
+   * A username and initials are shown beside everything the account does
+   * -- comments, recommendations, playlists, the people list -- so they
+   * reach further than any comment and were going unchecked.
+   *
+   * Both in one call. Checked only when actually being changed, so
+   * toggling the private switch does not spend a Gemini call re-reading a
+   * name that has been there for months.
+   *
+   * Refused rather than stored when the check cannot run, as everywhere
+   * else. This is a deliberate edit the person can repeat, so telling
+   * them to try again costs them a moment; the alternative is an unfiltered
+   * name on every screen they appear on.
+   */
+  const naming = [parsed.data.username, parsed.data.displayInitials]
+    .filter((v): v is string => Boolean(v && v.trim()));
+  if (naming.length > 0) {
+    try {
+      const verdict = await moderateText(naming.join("\n"), "name");
+      if (!verdict.allowed) {
+        res.status(422).json({ error: verdict.reason });
+        return;
+      }
+    } catch (err) {
+      req.log.error({ err }, "name moderation failed — refusing the change");
+      res.status(503).json({ error: "We couldn't check that just now. Please try again." });
+      return;
+    }
   }
 
   // Usernames are unique, and case-insensitively so. Without this catch a

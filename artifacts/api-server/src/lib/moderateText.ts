@@ -53,23 +53,36 @@ const HARD_BLOCKED = [
   "childporn", "cp",
 ];
 
-/** Fold the substitutions people use to slip a word list. */
-function normalise(text: string): string {
+/**
+ * Fold the substitutions people use to slip a word list.
+ *
+ * `atIs` because "@" is the one genuinely ambiguous character: it stands
+ * for "a" far more often (r@pe, p@ki) but also for "o". It used to be
+ * folded to "o" only, so "ret@rd" normalised to "retord", matched
+ * nothing, and went to the model as though it were ordinary text. One
+ * character cannot become two, so hitsWordList tries both readings.
+ */
+function normalise(text: string, atIs: "a" | "o"): string {
   return text
     .toLowerCase()
-    .replace(/[0@]/g, "o")
+    .replace(/@/g, atIs)
+    .replace(/0/g, "o")
     .replace(/[1!|]/g, "i")
     .replace(/3/g, "e")
     .replace(/4/g, "a")
-    .replace(/5\$/g, "s")
+    // Was /5\$/g, which is the two-character sequence "5$" and not the
+    // character class it was meant to be — so a lone "5" or "$" was never
+    // folded at all, and "a$$" reached the model instead of the list.
+    .replace(/[5$]/g, "s")
     .replace(/7/g, "t")
     .replace(/[^a-z\s]/g, "");
 }
 
 function hitsWordList(text: string): string | null {
-  const normalised = normalise(text);
-  for (const term of HARD_BLOCKED) {
-    if (new RegExp(`\\b${term}\\b`).test(normalised)) return term;
+  for (const variant of [normalise(text, "a"), normalise(text, "o")]) {
+    for (const term of HARD_BLOCKED) {
+      if (new RegExp(`\\b${term}\\b`).test(variant)) return term;
+    }
   }
   return null;
 }
@@ -80,21 +93,63 @@ export interface ModerationVerdict {
   reason: string | null;
 }
 
+/**
+ * What is being checked.
+ *
+ * Not cosmetic. This started as a comment-only filter, and the prompt said
+ * so: it told the model it was reading "a comment about a film" and to
+ * allow strong criticism of a film, its cast and its themes. Pointed at a
+ * username that guidance is nonsense -- a username is not about a film and
+ * there is no film criticism in it to protect -- and the refusals came back
+ * telling somebody their "comment" was a problem when they were choosing a
+ * display name.
+ *
+ * So each kind carries its own framing and its own noun.
+ */
+export type ModerationKind = "comment" | "playlist" | "name";
+
+const KINDS: Record<ModerationKind, { noun: string; framing: string }> = {
+  comment: {
+    noun: "comment",
+    framing:
+      "You are moderating comments on a film discussion app. The comment is " +
+      "about a film.",
+  },
+  playlist: {
+    noun: "playlist",
+    framing:
+      "You are moderating the title and description of a playlist of films " +
+      "on a film app. Other people can browse public playlists, including " +
+      "people with no account. Film titles, genres, moods and jokes about " +
+      "films are all ordinary and must be allowed -- a list called " +
+      '"Films that made me cry" or "Horror" or "Guilty pleasures" is fine.',
+  },
+  name: {
+    noun: "name",
+    framing:
+      "You are moderating a username or set of initials somebody has chosen " +
+      "to display beside their activity on a film app. It is a name, not a " +
+      "sentence, so judge it as a name: ordinary names, nicknames, film " +
+      "references and wordplay are fine. There is no film discussion here " +
+      "to protect, so the allowances for criticism and for describing a " +
+      "film's content do not apply.",
+  },
+};
+
 const MODERATION_PROMPT =
-  "You are moderating comments on a film discussion app. The comment is " +
-  "about a film. Decide whether it must be blocked.\n\n" +
-  "BLOCK the comment if it contains any of: hate speech or slurs targeting " +
+  "Decide whether it must be blocked.\n\n" +
+  "BLOCK it if it contains any of: hate speech or slurs targeting " +
   "a group; harassment, abuse or insults aimed at a person; threats or " +
   "incitement to violence; sexual content or sexual descriptions of people; " +
   "sexual content involving minors; content promoting self-harm; spam, " +
   "scams or advertising; or personal information about someone such as an " +
   "address or phone number.\n\n" +
-  "ALLOW ordinary film discussion, including strong criticism of a film, " +
-  "its director or its cast, swearing used as emphasis rather than at a " +
-  "person, and discussion of violent, sexual or disturbing themes *in a " +
+  "ALLOW ordinary film talk, including strong criticism of a film, its " +
+  "director or its cast, swearing used as emphasis rather than at a " +
+  "person, and reference to violent, sexual or disturbing themes *in a " +
   "film* — describing what a horror film depicts is not itself " +
   "objectionable. Allow spoilers. Allow negative opinions.\n\n" +
-  "When blocking, give a short reason the commenter can understand, no " +
+  "When blocking, give a short reason the person can understand, no " +
   "more than one sentence, and never repeat the offending words back.";
 
 const RESPONSE_SCHEMA = {
@@ -119,17 +174,27 @@ const RESPONSE_SCHEMA = {
  * Throws only when the check itself could not be completed — the caller
  * must treat that as a refusal, not as permission.
  */
-export async function moderateText(text: string): Promise<ModerationVerdict> {
+export async function moderateText(
+  text: string,
+  kind: ModerationKind = "comment",
+): Promise<ModerationVerdict> {
+  const { noun, framing } = KINDS[kind];
+
   const listHit = hitsWordList(text);
   if (listHit) {
-    logger.warn({ term: listHit }, "moderation: blocked by word list");
-    return { allowed: false, reason: "That comment contains language we don't allow." };
+    logger.warn({ term: listHit, kind }, "moderation: blocked by word list");
+    return { allowed: false, reason: `That ${noun} contains language we don't allow.` };
   }
 
   const response = await withGeminiRetry("moderation", () =>
     getClient().models.generateContent({
       model: GEMINI_TEXT_MODEL,
-      contents: [{ role: "user", parts: [{ text: `${MODERATION_PROMPT}\n\nComment:\n${text}` }] }],
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: `${framing} ${MODERATION_PROMPT}\n\nText:\n${text}` }],
+        },
+      ],
       config: {
         responseMimeType: "application/json",
         responseSchema: RESPONSE_SCHEMA,
@@ -149,10 +214,10 @@ export async function moderateText(text: string): Promise<ModerationVerdict> {
   }
 
   if (parsed.blocked) {
-    logger.warn({ reason: parsed.reason }, "moderation: blocked by model");
+    logger.warn({ reason: parsed.reason, kind }, "moderation: blocked by model");
     return {
       allowed: false,
-      reason: parsed.reason?.trim() || "That comment breaks our community rules.",
+      reason: parsed.reason?.trim() || `That ${noun} breaks our community rules.`,
     };
   }
 

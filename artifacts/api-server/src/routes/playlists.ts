@@ -6,6 +6,7 @@ import { requireAuth, type AuthedRequest } from "../middlewares/requireAuth";
 import { normalizeMediaType } from "../lib/tmdb";
 import { isBlockedEitherWay } from "../lib/blocks";
 import { areFilmPals } from "../lib/filmPals";
+import { moderateText } from "../lib/moderateText";
 import { sendPush } from "../lib/push";
 import {
   canEditPlaylist,
@@ -67,6 +68,41 @@ const AddItemBody = z.object({
 //
 // They are flagged, not hidden: the client needs to know whose list it is,
 // since the owner keeps renaming, sending and deleting.
+
+/**
+ * Check a playlist's name and description before they are stored.
+ *
+ * A public playlist is browsed by strangers, now including people with no
+ * account at all -- the Feed tab lists them to signed-out visitors -- so
+ * its title is as public as a comment and was the only one of the two
+ * going unchecked. Guideline 1.2 asks for a filter on user-generated
+ * content, not on comments specifically.
+ *
+ * Both fields in one call, so an unobjectionable name with an
+ * objectionable description cannot slip through, and so it costs one
+ * round trip rather than two.
+ *
+ * Returns null when the text is fine, or a response to send when it is
+ * not. Refuses rather than storing unchecked when the check itself
+ * fails, for the same reason comments do.
+ */
+async function checkPlaylistText(
+  req: { log: { error: (o: unknown, m: string) => void } },
+  name: string | undefined,
+  description: string | null | undefined,
+): Promise<{ status: number; error: string } | null> {
+  const parts = [name, description].filter((v): v is string => Boolean(v && v.trim()));
+  if (parts.length === 0) return null;
+
+  try {
+    const verdict = await moderateText(parts.join("\n"), "playlist");
+    if (!verdict.allowed) return { status: 422, error: verdict.reason ?? "That playlist breaks our community rules." };
+    return null;
+  } catch (err) {
+    req.log.error({ err }, "playlist moderation failed — refusing the change");
+    return { status: 503, error: "We couldn't check that just now. Please try again." };
+  }
+}
 
 router.get("/playlists", requireAuth, async (req, res): Promise<void> => {
   const { clerkUserId } = req as AuthedRequest;
@@ -198,6 +234,9 @@ router.post("/playlists", requireAuth, async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
+
+  const refusal = await checkPlaylistText(req, parsed.data.name, parsed.data.description);
+  if (refusal) { res.status(refusal.status).json({ error: refusal.error }); return; }
 
   const [row] = await db
     .insert(playlistsTable)
@@ -593,6 +632,12 @@ router.put("/playlists/:id", requireAuth, async (req, res): Promise<void> => {
 
   const parsed = UpdatePlaylistBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
+
+  // Only what is actually changing: a rename that leaves the description
+  // alone should not be refused for a description written months ago, and
+  // re-checking unchanged text is a Gemini call for nothing.
+  const refusal = await checkPlaylistText(req, parsed.data.name, parsed.data.description);
+  if (refusal) { res.status(refusal.status).json({ error: refusal.error }); return; }
 
   const [updated] = await db
     .update(playlistsTable)
