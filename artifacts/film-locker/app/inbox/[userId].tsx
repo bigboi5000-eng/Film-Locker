@@ -42,6 +42,9 @@ const LAST_EMOJI_STORAGE_KEY = 'film-locker:lastReactionEmoji';
 
 const WATCHED_IT = 'Watched it!';
 
+/** Height of a contextual suggestion chip, and so of the strip holding them. */
+const CHIP_H = 34;
+
 // The composer's rows, in order.
 //
 // These used to be one flat list of catchphrases sliced into rows of seven,
@@ -796,6 +799,7 @@ export default function InboxThreadScreen() {
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          style={styles.suggestScroll}
           contentContainerStyle={styles.suggestRow}
         >
           {suggestions.map((phrase) => (
@@ -956,15 +960,35 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   replyPreviewText: { fontSize: 11, fontFamily: 'Inter_500Medium', color: c.textMuted, flexShrink: 1 },
   replyPreviewTextMine: { color: c.primarySofter },
 
+  /**
+   * A horizontal ScrollView has no height of its own.
+   *
+   * Its children are laid out along the main axis, and their size on the
+   * CROSS axis does not propagate back up — so a horizontal ScrollView
+   * given no height is not sized by the chips inside it, and the strip
+   * rendered about half a chip tall with the rest clipped. This is why
+   * every horizontal rail elsewhere in the app sits inside something with
+   * a definite height.
+   *
+   * So the height is stated, not measured: the chip is exactly CHIP_H and
+   * the strip is CHIP_H plus a little, which also means the two cannot
+   * drift apart. flexShrink 0 so the list above cannot claim it back.
+   */
+  suggestScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    height: CHIP_H + 4,
+    marginBottom: 10,
+  },
   suggestRow: {
     paddingHorizontal: 16,
-    paddingBottom: 10,
     gap: 8,
     alignItems: 'center',
   },
   suggestChip: {
+    height: CHIP_H,
+    justifyContent: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 8,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: c.primaryMid,
