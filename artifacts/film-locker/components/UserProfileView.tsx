@@ -21,13 +21,14 @@
  * The server decides all of that and sends null for a section the viewer
  * may not see, so nothing here infers visibility from the relationship.
  *
- * The one exception is the preview on your own profile. Viewing yourself,
- * the server hands over everything — correctly, it is your data — so the
- * screen applies a visitor's rules itself to answer "what does this look
- * like to someone who has just found me". It can do that honestly because
- * the rules are not a judgement call: nobody who does not follow you is a
- * Film Pal, so watched films are always hidden, and a private account hides
- * everything else as well.
+ * Viewing yourself, the server hands over everything, correctly — it is
+ * your data — and the screen shows all of it. There used to be a "Preview
+ * as a visitor" toggle that re-applied a stranger's rules here so you
+ * could see what you looked like to someone who had just found you. It
+ * went because two versions of the same page is the thing people found
+ * confusing: you looked at your profile, looked again, and it had
+ * different films on it. The account-type explanation now says in words
+ * what the preview was showing in pictures.
  */
 import React, { useCallback, useMemo, useState } from 'react';
 import {
@@ -115,7 +116,7 @@ function stars(rating: number | null | undefined): string | null {
 }
 
 export interface UserProfileViewProps {
-  /** Whose profile. Your own renders the owner's view, with the preview toggle. */
+  /** Whose profile. Your own renders everything; a visitor's is narrowed. */
   clerkId: string;
   /**
    * Go back, when there is a back to go to.
@@ -148,8 +149,6 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
   const [busy, setBusy] = useState(false);
   // Which half of their locker is open as a full list, or null for none.
   const [filmsSheet, setFilmsSheet] = useState<UserFilmsMode | null>(null);
-  /** On your own profile: render it as somebody who does not follow you. */
-  const [preview, setPreview] = useState(false);
   const [selected, setSelected] = useState<ProfileFilmCard | null>(null);
   const lockerStatusByTitle = useLockerStatusByTitle();
 
@@ -184,21 +183,70 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
     };
     if (!data) return out;
 
-    // Previewing has to reach the hero as well, or the band keeps showing
-    // films the visitor it is imitating would never be shown.
-    const asVisitor = data.followStatus === 'self' && preview;
-    if (!asVisitor) for (const f of data.recentWatched ?? []) push(f.posterUrl);
-    if (!(asVisitor && data.user.isPrivate)) {
-      // The watchlist comes before ratings here, and is the reason a
-      // stranger's profile has a hero at all: watched films are hidden
-      // until the follow is mutual, so for anybody newly discovered this
-      // is the only section of their FILMS that has anything in it.
-      for (const f of data.recentWatchlist ?? []) push(f.posterUrl);
-      for (const f of data.recentRatings ?? []) push(f.posterUrl);
-      for (const pl of data.publicPlaylists ?? []) (pl.coverPosters ?? []).forEach(push);
-    }
+    // Whatever the server sent, in the order that fills the band soonest.
+    // The watchlist comes before ratings because it is the reason a
+    // stranger's profile has a hero at all: watched films are hidden
+    // until the follow is mutual, so for anybody newly discovered it is
+    // the only section of their films with anything in it.
+    for (const f of data.recentWatched ?? []) push(f.posterUrl);
+    for (const f of data.recentWatchlist ?? []) push(f.posterUrl);
+    for (const f of data.recentRatings ?? []) push(f.posterUrl);
+    for (const pl of data.publicPlaylists ?? []) (pl.coverPosters ?? []).forEach(push);
     return out;
-  }, [data, preview]);
+  }, [data]);
+
+  /**
+   * What "Public" or "Private" actually means, for whoever is reading it.
+   *
+   * Two words were being asked to carry the app's whole visibility model,
+   * and they carried none of it: nothing on the screen said which of
+   * somebody's lists a stranger can see, or that watched films are a
+   * stricter bar than the watchlist. People change this setting without
+   * knowing what it does and then cannot tell whether it worked.
+   *
+   * Written from the reader's side. On your own profile it says what
+   * other people can see of yours and offers the switch; on somebody
+   * else's it says what you can see of theirs, which is the question you
+   * are actually asking when you tap it.
+   */
+  const explainAccountType = useCallback(() => {
+    // Read off `data` rather than the destructured user/isSelf below:
+    // those come after this component's early returns, and a hook cannot.
+    const isPrivate = data?.user?.isPrivate ?? false;
+    const name = data?.user?.username ?? 'They';
+
+    if (data?.followStatus === 'self') {
+      Alert.alert(
+        isPrivate ? 'Your account is private' : 'Your account is public',
+        isPrivate
+          ? 'People have to send a follow request, and you choose whether to accept. ' +
+            'Until you do, they cannot see your watchlist, your ratings or your playlists.\n\n' +
+            'Films you have watched are stricter again: only Film Pals see those — people ' +
+            'you follow who follow you back.'
+          : 'Anyone can follow you without asking, and anyone can see your watchlist, your ' +
+            'ratings and your public playlists.\n\n' +
+            'Films you have watched are the exception: only Film Pals see those — people ' +
+            'you follow who follow you back.',
+        [
+          { text: 'Got it', style: 'cancel' },
+          { text: 'Change this', onPress: () => router.push('/settings') },
+        ],
+      );
+      return;
+    }
+
+    Alert.alert(
+      isPrivate ? 'Private account' : 'Public account',
+      isPrivate
+        ? `${name} has to accept your follow request before you can see their watchlist, ` +
+          'their ratings or their playlists.\n\n' +
+          'Films they have watched need more than that: you each have to follow the other.'
+        : `You can see ${name}'s watchlist, ratings and public playlists without following them, ` +
+          'and you can follow without asking.\n\n' +
+          'Films they have watched are the exception: you each have to follow the other first.',
+      [{ text: 'Got it' }],
+    );
+  }, [data, router]);
 
   const invalidate = useCallback(async () => {
     await Promise.all([
@@ -278,22 +326,21 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
   const isSelf = followStatus === 'self';
 
   /**
-   * What a stranger would be shown, when previewing.
+   * Your own profile shows you everything on it.
    *
-   * Watched films need a mutual follow, so they are hidden for any visitor
-   * who does not already follow you — which is everyone this preview is
-   * about. A private account hides the rest too, and gets the same notice a
-   * real visitor gets.
+   * There was a "Preview as a visitor" toggle here that re-rendered the
+   * page under a stranger's rules. It went because the two views being
+   * different is the thing people found confusing: you looked at your
+   * profile, then looked again and it had other films on it. The server
+   * already narrows what a VISITOR is sent, which is where the rule that
+   * matters lives — watched films need a follow each way, the watchlist
+   * needs one — so nothing here has to re-derive it.
    */
-  const asVisitor = isSelf && preview;
-  const hideAll = asVisitor && user.isPrivate;
-  const shownWatched = asVisitor ? null : recentWatched;
-  // hideAll, not asVisitor: a visitor to a PUBLIC account does see this,
-  // which is the whole difference between the two bars.
-  const shownWatchlist = hideAll ? null : recentWatchlist;
-  const shownRatings = hideAll ? null : recentRatings;
-  const shownComments = hideAll ? null : recentComments;
-  const shownPlaylists = hideAll ? null : publicPlaylists;
+  const shownWatched = recentWatched;
+  const shownWatchlist = recentWatchlist;
+  const shownRatings = recentRatings;
+  const shownComments = recentComments;
+  const shownPlaylists = publicPlaylists;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -335,19 +382,34 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
             <Text style={styles.username}>{user.username ?? 'Unnamed user'}</Text>
           </View>
 
-          {/* Account type, spelled out. A bare padlock told you nothing if you
-              had not already learned what it meant, and nothing at all on a
-              public account. */}
-          <View style={styles.badgeRow}>
-            <Ionicons name={user.isPrivate ? 'lock-closed' : 'earth'} size={12} color={colors.textMuted} />
-            <Text style={styles.badgeText}>
-              {user.isPrivate ? 'Private account' : 'Public account'}
-            </Text>
-          </View>
-
-          {/* Counts are public even where the lists are not, so these always
-              show; tapping one is what finds out whether it opens. */}
+          {/* Account type and the counts share a line.
+              Three stacked rows of small grey text pushed the first film
+              below the fold on a short phone, and these three things are
+              the same KIND of fact about an account. */}
           <View style={styles.connectionsRow}>
+            {/* Tappable, because "Public account" states a rule without
+                saying what it is. People were left to infer which of
+                their lists a stranger can see from two words. */}
+            <TouchableOpacity
+              onPress={explainAccountType}
+              style={styles.badgeRow}
+              hitSlop={8}
+              activeOpacity={0.7}
+              accessibilityLabel={
+                user.isPrivate
+                  ? 'Private account. What this means'
+                  : 'Public account. What this means'
+              }
+            >
+              <Ionicons
+                name={user.isPrivate ? 'lock-closed' : 'earth'}
+                size={12}
+                color={colors.textMuted}
+              />
+              <Text style={styles.badgeText}>{user.isPrivate ? 'Private' : 'Public'}</Text>
+              <Ionicons name="information-circle-outline" size={13} color={colors.textFaint} />
+            </TouchableOpacity>
+            <Text style={styles.connectionsDot}>·</Text>
             <TouchableOpacity onPress={() => openConnections('followers')} activeOpacity={0.7}>
               <Text style={styles.connectionsText}>
                 <Text style={styles.connectionsValue}>{stats.followerCount}</Text>
@@ -362,44 +424,6 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
             </TouchableOpacity>
           </View>
 
-          {/* Your own profile, which is reachable from Settings. Without this
-              it is indistinguishable from someone else's — same layout, and
-              the only tell is the absence of a Follow button. */}
-          {isSelf && (
-            <View style={styles.selfBanner}>
-              <Text style={styles.selfBannerText}>
-                {preview
-                  ? user.isPrivate
-                    ? 'This is all someone who doesn’t follow you can see. Your account is private.'
-                    : 'This is what someone who doesn’t follow you sees. Watched films stay hidden until you follow each other.'
-                  : 'This is your profile — the page other people open.'}
-              </Text>
-              <TouchableOpacity
-                style={styles.previewBtn}
-                onPress={() => setPreview((p) => !p)}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name={preview ? 'eye-off-outline' : 'eye-outline'}
-                  size={15}
-                  color={colors.primary}
-                />
-                <Text style={styles.previewBtnText}>
-                  {preview ? 'Back to your view' : 'Preview as a visitor'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Previewing shows the control a visitor would be offered, inert.
-              Worth seeing rather than describing: on a private account it
-              reads "Request" rather than "Follow", which is the thing people
-              are usually checking. */}
-          {asVisitor && (
-            <View style={[styles.followBtn, styles.inertBtn]} pointerEvents="none">
-              <Text style={styles.inertBtnText}>{user.isPrivate ? 'Request' : 'Follow'}</Text>
-            </View>
-          )}
 
           {/* Where the two of you stand. Messaging needs a follow each way, so
               "Following" on its own is not enough to explain why a
@@ -465,14 +489,14 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
           {/* Tappable only where the viewer may actually see the list.
               Watched needs a mutual follow; the count itself stays public
               either way, which is why the tile renders regardless. */}
-          {(isSelf && !preview) || isFilmPal ? (
+          {isSelf || isFilmPal ? (
             <TouchableOpacity style={styles.statTile} onPress={() => setFilmsSheet('watched')} activeOpacity={0.7}>
-              <Text style={styles.statValue}>{stats.watchedCount}</Text>
+              <Text style={[styles.statValue, stats.watchedCount === 0 && styles.statValueZero]}>{stats.watchedCount}</Text>
               <Text style={styles.statLabel}>Watched</Text>
             </TouchableOpacity>
           ) : (
             <View style={styles.statTile}>
-              <Text style={styles.statValue}>{stats.watchedCount}</Text>
+              <Text style={[styles.statValue, stats.watchedCount === 0 && styles.statValueZero]}>{stats.watchedCount}</Text>
               <Text style={styles.statLabel}>Watched</Text>
             </View>
           )}
@@ -483,23 +507,23 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
               the rule from the relationship. */}
           {shownWatchlist ? (
             <TouchableOpacity style={styles.statTile} onPress={() => setFilmsSheet('watchlist')} activeOpacity={0.7}>
-              <Text style={styles.statValue}>{stats.watchlistCount}</Text>
+              <Text style={[styles.statValue, stats.watchlistCount === 0 && styles.statValueZero]}>{stats.watchlistCount}</Text>
               <Text style={styles.statLabel}>Watchlist</Text>
             </TouchableOpacity>
           ) : (
             <View style={styles.statTile}>
-              <Text style={styles.statValue}>{stats.watchlistCount}</Text>
+              <Text style={[styles.statValue, stats.watchlistCount === 0 && styles.statValueZero]}>{stats.watchlistCount}</Text>
               <Text style={styles.statLabel}>Watchlist</Text>
             </View>
           )}
           <View style={styles.statDivider} />
           <View style={styles.statTile}>
-            <Text style={styles.statValue}>{stats.reviewCount}</Text>
+            <Text style={[styles.statValue, stats.reviewCount === 0 && styles.statValueZero]}>{stats.reviewCount}</Text>
             <Text style={styles.statLabel}>Reviews</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statTile}>
-            <Text style={styles.statValue}>{stats.publicPlaylistCount}</Text>
+            <Text style={[styles.statValue, stats.publicPlaylistCount === 0 && styles.statValueZero]}>{stats.publicPlaylistCount}</Text>
             <Text style={styles.statLabel}>Playlists</Text>
           </View>
         </View>
@@ -525,7 +549,7 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
                   Reaching the section at all implies it, but the gate is
                   repeated rather than assumed -- the two are decided in
                   different places and should not quietly disagree. */}
-              {((isSelf && !preview) || isFilmPal) && (
+              {(isSelf || isFilmPal) && (
                 <TouchableOpacity
                   onPress={() => setFilmsSheet('watched')}
                   hitSlop={10}
@@ -637,34 +661,40 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
           </View>
         ) : null}
 
-        {/* Playlists — full list when visible, otherwise just the count above */}
-        {shownPlaylists !== null ? (
+        {/* Playlists, only when there are some.
+            A heading over the words "No public playlists yet" is two lines
+            spent saying nothing: the count above already says none, and
+            every other section on this screen simply does not appear when
+            it is empty. This one was the odd one out. */}
+        {shownPlaylists !== null && shownPlaylists.length > 0 ? (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Playlists</Text>
-            {shownPlaylists.length === 0 ? (
-              <Text style={styles.emptyText}>No public playlists yet.</Text>
-            ) : (
-              <FlatList
-                data={shownPlaylists}
-                horizontal
-                keyExtractor={(item) => `pl-${item.id}`}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalList}
-                renderItem={({ item }) => (
-                  <PlaylistCard
-                    playlist={item}
-                    onPress={() => router.push({ pathname: '/playlist/[id]', params: { id: String(item.id) } })}
-                  />
-                )}
-              />
-            )}
+            <FlatList
+              data={shownPlaylists}
+              horizontal
+              keyExtractor={(item) => `pl-${item.id}`}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.horizontalList}
+              renderItem={({ item }) => (
+                <PlaylistCard
+                  playlist={item}
+                  onPress={() => router.push({ pathname: '/playlist/[id]', params: { id: String(item.id) } })}
+                />
+              )}
+            />
           </View>
         ) : null}
 
-        {/* A public account that has not done anything yet still needs to say
-            so, or the screen just stops under the stats. */}
+        {/* An account with nothing on it still needs to say so, or the
+            screen just stops under the stats.
+            The watchlist belongs in this test and was missing from it, so
+            somebody with forty-nine films and no ratings was told they
+            "hadn't rated or reviewed anything yet" underneath a visible
+            row of their films. It is an empty-PROFILE message, not an
+            empty-ratings one. */}
         {shownPlaylists !== null &&
         shownPlaylists.length === 0 &&
+        (shownWatchlist?.length ?? 0) === 0 &&
         (shownRatings?.length ?? 0) === 0 &&
         (shownComments?.length ?? 0) === 0 &&
         (shownWatched?.length ?? 0) === 0 ? (
@@ -739,27 +769,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   usernameRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12 },
   username: { fontSize: 19, fontFamily: 'Inter_700Bold', color: c.text },
 
-  selfBanner: {
-    marginTop: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: c.surfaceSubtle,
-    alignItems: 'center',
-    gap: 8,
-  },
-  selfBannerText: {
-    fontSize: 12,
-    fontFamily: 'Inter_400Regular',
-    color: c.textMuted,
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-  previewBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  previewBtnText: { fontSize: 13, fontFamily: 'Inter_600SemiBold', color: c.primary },
 
-  inertBtn: { backgroundColor: c.border },
-  inertBtnText: { fontSize: 14, fontFamily: 'Inter_600SemiBold', color: c.textFaint },
 
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   followBtn: {
@@ -783,6 +793,10 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   },
   statTile: { flex: 1, alignItems: 'center' },
   statValue: { fontSize: 20, fontFamily: 'Inter_700Bold', color: c.text },
+  /* A zero is still worth showing -- it says the list exists and is empty
+     -- but at full weight four of them read as four facts about somebody
+     rather than as a blank profile. */
+  statValueZero: { color: c.textFaint },
   statLabel: { fontSize: 12, fontFamily: 'Inter_400Regular', color: c.textFaint, marginTop: 2 },
   statDivider: { width: 1, height: 32, backgroundColor: c.border },
 
