@@ -16,6 +16,8 @@ import {
   useDeleteMe,
   exportMyData,
   getGetMeQueryKey,
+  useGetFollows,
+  getGetFollowsQueryKey,
 } from '@workspace/api-client-react';
 import { confirmDestructive } from '@/lib/confirm';
 import Constants from 'expo-constants';
@@ -28,6 +30,7 @@ import { webInputReset } from '@/lib/webInputReset';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
 import { SignedOutGate } from '@/components/SignedOutGate';
+import { FollowRequestsSheet } from '@/components/FollowRequestsSheet';
 import type { Palette } from '@/constants/colors';
 
 function errorMessage(err: unknown): string | undefined {
@@ -162,6 +165,24 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isLoaded, isSignedIn, signOut, userId: myClerkId } = useAuth();
+
+  /**
+   * Requests waiting on an answer, for the bell in the header.
+   *
+   * Community › Friends has had this list for a while, but two taps
+   * behind a tab named after something else meant a request could sit
+   * there unanswered indefinitely -- and a mutual follow is what the
+   * whole messaging side of the app needs before two people can say
+   * anything to each other.
+   *
+   * Shares the query the tab bar's badge already polls, so this costs
+   * nothing and cannot disagree with the number on the tab bar.
+   */
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const { data: followsData } = useGetFollows({
+    query: { queryKey: getGetFollowsQueryKey(), enabled: Boolean(isSignedIn) },
+  });
+  const waitingCount = followsData?.incomingRequests?.length ?? 0;
   const { user: clerkUser } = useUser();
   const queryClient = useQueryClient();
 
@@ -467,7 +488,28 @@ export default function ProfileScreen() {
         {/* No back arrow: a tab is not pushed onto anything, so there is
             nowhere for it to go back TO. */}
         <Text style={styles.headerTitle}>Profile</Text>
-        <View style={{ width: 32 }} />
+        <TouchableOpacity
+          onPress={() => setRequestsOpen(true)}
+          style={styles.bellBtn}
+          hitSlop={8}
+          activeOpacity={0.7}
+          accessibilityLabel={
+            waitingCount > 0
+              ? `Follow requests, ${waitingCount} waiting`
+              : 'Follow requests'
+          }
+        >
+          <Ionicons
+            name={waitingCount > 0 ? 'person-add' : 'person-add-outline'}
+            size={21}
+            color={waitingCount > 0 ? colors.primary : colors.text}
+          />
+          {waitingCount > 0 && (
+            <View style={styles.bellBadge}>
+              <Text style={styles.bellBadgeText}>{waitingCount > 9 ? '9+' : waitingCount}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
@@ -770,6 +812,10 @@ export default function ProfileScreen() {
           <Row icon="trash-outline" label="Delete account" danger onPress={handleDeleteAccount} />
         </View>
       </ScrollView>
+
+      {/* Opened from the bell above. A sibling of the ScrollView rather
+          than inside it, so the sheet is not part of what scrolls. */}
+      <FollowRequestsSheet visible={requestsOpen} onClose={() => setRequestsOpen(false)} />
     </View>
   );
 }
@@ -782,6 +828,15 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     backgroundColor: c.background, borderBottomWidth: 1, borderBottomColor: c.border,
   },
   backBtn: { padding: 4 },
+  bellBtn: { padding: 4, width: 32, alignItems: 'center', justifyContent: 'center' },
+  bellBadge: {
+    position: 'absolute', top: 0, right: -2,
+    minWidth: 16, height: 16, borderRadius: 8,
+    backgroundColor: '#EF4444',
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3,
+    borderWidth: 1.5, borderColor: c.background,
+  },
+  bellBadgeText: { fontSize: 9, fontFamily: 'Inter_700Bold', color: '#FFFFFF' },
   headerTitle: { fontSize: 17, fontFamily: 'Inter_600SemiBold', color: c.text },
 
   hero: { alignItems: 'center', paddingVertical: 32, backgroundColor: c.background, marginBottom: 20 },
