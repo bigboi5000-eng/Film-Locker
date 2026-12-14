@@ -371,7 +371,7 @@ export default function HomeScreen() {
           {isSignedIn ? (
             <TouchableOpacity
               style={styles.profileBtn}
-              onPress={() => router.push('/profile')}
+              onPress={() => router.push('/(tabs)/profile')}
               activeOpacity={0.8}
             >
               {displayInitials ? (

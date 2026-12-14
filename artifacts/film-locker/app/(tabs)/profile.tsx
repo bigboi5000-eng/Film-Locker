@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Redirect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useAuth, useUser } from '@clerk/expo';
 import { useThemeControl, type ThemeChoice } from '@/components/ThemeProvider';
 import { useQueryClient } from '@tanstack/react-query';
@@ -27,6 +27,7 @@ import * as Sharing from 'expo-sharing';
 import { webInputReset } from '@/lib/webInputReset';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
+import { SignedOutGate } from '@/components/SignedOutGate';
 import type { Palette } from '@/constants/colors';
 
 function errorMessage(err: unknown): string | undefined {
@@ -361,7 +362,18 @@ export default function ProfileScreen() {
       } catch {
         // fall through to the navigation below
       }
-      router.replace('/(auth)/sign-in');
+      // Home, not the sign-in screen.
+      //
+      // This said sign-in while Profile was a stack screen pushed on top
+      // of the tabs, where replace swapped out just this screen and left
+      // the tabs underneath. Now that Profile IS a tab, the same call
+      // replaces the whole tabs entry -- so backing out of sign-in would
+      // have nothing beneath it and would leave the app.
+      //
+      // Home is also simply the right place to land. Somebody who has
+      // just signed out is a guest, and guests browse: Home is the one
+      // screen that works completely without an account.
+      router.replace('/(tabs)');
     });
   }, [signOut, router]);
 
@@ -395,7 +407,8 @@ export default function ProfileScreen() {
           } catch {
             // the account is already deleted; nothing useful to report
           }
-          router.replace('/(auth)/sign-in');
+          // Home, for the same reason as signing out above.
+          router.replace('/(tabs)');
         } catch (err) {
           showToast({ title: 'Could not delete your account', subtitle: errorMessage(err) ?? 'Please contact support.', variant: 'error' });
         }
@@ -428,15 +441,31 @@ export default function ProfileScreen() {
   // Leave the moment the session goes, however it goes — signing out, or a
   // session expiring while the screen is open. Deliberately below every hook
   // so the early return cannot change hook order.
-  if (isLoaded && !isSignedIn) return <Redirect href="/(auth)/sign-in" />;
+  // A gate, not a redirect.
+  //
+  // This screen used to send a signed-out visitor straight to sign-in,
+  // which was defensible while it was reached by deliberately tapping
+  // your own avatar. As a TAB it is the exact behaviour guideline
+  // 5.1.1(v) rejected this app over three times: tapping a tab must not
+  // bounce somebody to registration. The gate says what the tab is for,
+  // offers the way in, and -- since the Browse films button was added --
+  // says outright that browsing needs no account.
+  if (isLoaded && !isSignedIn) {
+    return (
+      <SignedOutGate
+        icon="person-outline"
+        title="Your locker, your lists, your settings"
+        blurb="Create an account to save films, rate them, follow people and keep your watchlist across devices."
+      />
+    );
+  }
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} activeOpacity={0.7}>
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
-        </TouchableOpacity>
+        {/* No back arrow: a tab is not pushed onto anything, so there is
+            nowhere for it to go back TO. */}
         <Text style={styles.headerTitle}>Profile</Text>
         <View style={{ width: 32 }} />
       </View>

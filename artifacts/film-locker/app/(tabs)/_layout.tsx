@@ -228,6 +228,28 @@ export default function TabLayout() {
           tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
         }}
       />
+      {/*
+        Your own locker and settings, last because that is where a profile
+        tab lives everywhere else.
+
+        It was a stack screen reached from the avatar on Home, which meant
+        the one place holding your lists, your ratings and account deletion
+        was behind a control a lot of people never pressed. The avatar
+        still works and still shows your initials — it points here now.
+
+        Signed out this shows SignedOutGate rather than redirecting, which
+        it used to do. A tab that bounces you to sign-in is what 5.1.1(v)
+        rejected the app over.
+      */}
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'person' : 'person-outline'} size={22} color={color} />
+          ),
+        }}
+      />
     </Tabs>
   );
 }
