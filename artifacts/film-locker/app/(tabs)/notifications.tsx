@@ -14,6 +14,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   useGetConversations,
   useGetFollows,
+  useGetMe,
+  getGetMeQueryKey,
   useAcceptFollowRequest,
   useDeclineFollowRequest,
   useUnfollowUser,
@@ -156,6 +158,20 @@ function FilmPalsView() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { data, isLoading, refetch, isRefetching } = useGetFollows();
+  const { userId: myClerkId } = useAuth();
+  /**
+   * Whether MY account is private, which is the whole answer to "why do I
+   * never see any follow requests".
+   *
+   * A follow only becomes a request when the account being followed is
+   * private — see POST /follows, where the status is pending for a
+   * private target and accepted for a public one. So on a public account
+   * nobody ever requests anything: they just follow. The Requests section
+   * was conditional on there being some, so it rendered nothing, and
+   * there was no way to tell a feature that is empty from one that does
+   * not exist.
+   */
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const { mutateAsync: acceptRequest } = useAcceptFollowRequest();
   const { mutateAsync: declineRequest } = useDeclineFollowRequest();
   const { mutateAsync: unfollowUser } = useUnfollowUser();
@@ -256,21 +272,26 @@ function FilmPalsView() {
     );
   }
 
-  const isEmpty =
-    incomingRequests.length === 0 &&
-    outgoingRequests.length === 0 &&
-    notFollowedBack.length === 0 &&
-    filmPals.length === 0;
-
   return (
     <FlatList
       data={[]}
       renderItem={null}
       refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.primary} />}
-      contentContainerStyle={isEmpty ? { flex: 1 } : { paddingBottom: 24 }}
+      // No empty case to centre any more: Requests and Everyone are
+      // always rendered, so this list always has something in it.
+      contentContainerStyle={{ paddingBottom: 24 }}
       ListHeaderComponent={
         <>
-          {incomingRequests.length > 0 && (
+          {incomingRequests.length === 0 ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Requests</Text>
+              <Text style={styles.emptyText}>
+                {me?.isPrivate
+                  ? 'Nobody is waiting on you. People have to request to follow a private account, and theirs will show up here.'
+                  : 'Nobody is waiting on you — and on a public account nobody will be. People can follow you straight away without asking. Make your account private in Settings if you would rather approve each one.'}
+              </Text>
+            </View>
+          ) : (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Requests ({incomingRequests.length})</Text>
               {incomingRequests.map((u) => (
@@ -338,6 +359,50 @@ function FilmPalsView() {
               ))}
             </View>
           )}
+
+          {/* The whole picture, at the bottom.
+              This screen showed mutuals and one-way FOLLOWERS, so anybody
+              you follow who has not followed you back appeared nowhere on
+              it — the only route to them was the "N following" count on
+              your own profile, which is not where you look when the
+              question is about people. Counts with a way in, rather than
+              two more lists: the connections screen already renders both
+              properly, including unfollowing. */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Everyone</Text>
+            <TouchableOpacity
+              style={styles.linkRow}
+              activeOpacity={0.75}
+              onPress={() =>
+                myClerkId &&
+                router.push({
+                  pathname: '/connections/[userId]',
+                  params: { userId: myClerkId, mode: 'following', username: me?.username ?? '' },
+                })
+              }
+            >
+              <Ionicons name="person-outline" size={18} color={colors.textMuted} />
+              <Text style={styles.palName}>Following</Text>
+              <Text style={styles.linkCount}>{following.length}</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.iconFaint} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.linkRow}
+              activeOpacity={0.75}
+              onPress={() =>
+                myClerkId &&
+                router.push({
+                  pathname: '/connections/[userId]',
+                  params: { userId: myClerkId, mode: 'followers', username: me?.username ?? '' },
+                })
+              }
+            >
+              <Ionicons name="people-outline" size={18} color={colors.textMuted} />
+              <Text style={styles.palName}>Followers</Text>
+              <Text style={styles.linkCount}>{followers.length}</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.iconFaint} />
+            </TouchableOpacity>
+          </View>
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>
@@ -564,6 +629,11 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   tabBadgeText: { fontSize: 10, fontFamily: 'Inter_700Bold', color: c.onColor },
 
   section: { paddingHorizontal: 16, paddingTop: 20 },
+  linkRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: 16, paddingVertical: 12,
+  },
+  linkCount: { fontSize: 14, fontFamily: 'Inter_600SemiBold', color: c.textFaint },
   sectionHint: {
     fontSize: 12,
     fontFamily: 'Inter_400Regular',

@@ -35,6 +35,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   useGetFollows,
+  useGetMe,
+  getGetMeQueryKey,
   useAcceptFollowRequest,
   useDeclineFollowRequest,
   getGetFollowsQueryKey,
@@ -80,6 +82,7 @@ export function FollowRequestsSheet({
   const { data, isLoading } = useGetFollows({
     query: { queryKey: getGetFollowsQueryKey(), enabled: visible },
   });
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey(), enabled: visible } });
   const { mutateAsync: accept } = useAcceptFollowRequest();
   const { mutateAsync: decline } = useDeclineFollowRequest();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -142,7 +145,15 @@ export function FollowRequestsSheet({
             ) : incoming.length === 0 && outgoing.length === 0 ? (
               <View style={styles.empty}>
                 <Ionicons name="person-add-outline" size={32} color={colors.iconFaint} />
-                <Text style={styles.emptyText}>No requests waiting.</Text>
+                {/* Why there are none, not just that there are none. A
+                    follow only becomes a request when the account being
+                    followed is private, so on a public account this is
+                    empty permanently rather than merely today. */}
+                <Text style={styles.emptyText}>
+                  {me?.isPrivate
+                    ? 'Nothing waiting. Requests to follow you appear here.'
+                    : 'Nothing waiting. Your account is public, so people follow you without asking — make it private in Settings to approve each one.'}
+                </Text>
               </View>
             ) : (
               <>
