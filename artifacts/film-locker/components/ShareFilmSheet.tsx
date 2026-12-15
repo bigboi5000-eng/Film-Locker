@@ -42,6 +42,11 @@ import {
 } from '@workspace/api-client-react';
 import { FilmDetailModal } from '@/components/FilmDetailModal';
 import { countNoun } from '@/components/FilterBar';
+import {
+  countKinds,
+  describeMatches,
+  describeMatchesTitleCase,
+} from '@/lib/describeMatches';
 import { useColors } from '@/hooks/useColors';
 import { useToast } from '@/components/ToastProvider';
 import { useLockerByTitle, titleKey, asMediaType } from '@/hooks/useLockerTitles';
@@ -75,6 +80,21 @@ interface ShareFilmSheetProps {
    * of no arguments, which is still assignable.
    */
   onClose: (addedCount: number) => void;
+  /**
+   * Offered beside Done as a small secondary button, when there is
+   * somewhere to go back TO that is not the app.
+   *
+   * The import screen is the case: having added twenty films from one
+   * paste, the next thing somebody wants is often to paste another list,
+   * and Done takes them away from the only screen that can. onClose
+   * cannot serve both — the import screen leaves for the app on a close
+   * that saved something, which is right for Done and exactly wrong for
+   * this.
+   *
+   * Absent on the share paths, where there is no second list to add and
+   * the only sensible end is to go back where you came from.
+   */
+  onAddMore?: () => void;
   /**
    * Exit the app after the user is done — correct for the Android share-intent
    * flow, which should return to whatever app the user shared from. Pass
@@ -569,6 +589,8 @@ function BulkAddPanel({
   sourceUrl,
   onDone,
   doneLabel,
+  doneIcon,
+  onAddMore,
 }: {
   /** Already the user-selected subset — not the full match list. */
   candidates: GeminiMovieMatch[];
@@ -584,6 +606,10 @@ function BulkAddPanel({
    * The parent decides, because it is what knows how the sheet opened.
    */
   doneLabel: string;
+  /** Which way that button's arrow points — see the parent's doneIcon. */
+  doneIcon: 'arrow-back' | 'arrow-forward';
+  /** Shown beside Done when the caller has somewhere to add more from. */
+  onAddMore?: (() => void) | undefined;
 }) {
   const colors = useColors();
   const ppStyles = useThemedStyles(makePpStyles);
@@ -733,9 +759,15 @@ function BulkAddPanel({
               onPress={onDone}
               activeOpacity={0.85}
             >
-              <Ionicons name="arrow-back" size={18} color={colors.onColor} style={{ marginRight: 8 }} />
+              <Ionicons name={doneIcon} size={18} color={colors.onColor} style={{ marginRight: 8 }} />
               <Text style={ppStyles.doneBtnText}>{doneLabel}</Text>
             </TouchableOpacity>
+            {onAddMore ? (
+              <TouchableOpacity onPress={onAddMore} activeOpacity={0.7} style={ppStyles.addMoreBtn}>
+                <Ionicons name="add" size={16} color={colors.primary} />
+                <Text style={ppStyles.addMoreText}>Add more</Text>
+              </TouchableOpacity>
+            ) : null}
           </>
         ) : (
           <>
@@ -766,9 +798,15 @@ function BulkAddPanel({
               onPress={onDone}
               activeOpacity={0.85}
             >
-              <Ionicons name="arrow-back" size={18} color={colors.onColor} style={{ marginRight: 8 }} />
+              <Ionicons name={doneIcon} size={18} color={colors.onColor} style={{ marginRight: 8 }} />
               <Text style={ppStyles.doneBtnText}>{doneLabel}</Text>
             </TouchableOpacity>
+            {onAddMore ? (
+              <TouchableOpacity onPress={onAddMore} activeOpacity={0.7} style={ppStyles.addMoreBtn}>
+                <Ionicons name="add" size={16} color={colors.primary} />
+                <Text style={ppStyles.addMoreText}>Add more</Text>
+              </TouchableOpacity>
+            ) : null}
       </View>
     );
   }
@@ -873,6 +911,15 @@ const makePpStyles = (c: Palette) => StyleSheet.create({
     marginTop: 8,
   },
   doneBtnText: { fontSize: 15, fontFamily: 'Inter_600SemiBold', color: c.onColor },
+  /* Deliberately quiet, and below Done rather than beside it: the common
+     ending is to go on into the app, and a second equal-weight button
+     turns one obvious action into a choice between two. */
+  addMoreBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 6, paddingVertical: 10, marginTop: 4,
+  },
+  addMoreText: { fontSize: 14, fontFamily: 'Inter_500Medium', color: c.primary },
+
 });
 
 // ── Crash fallback ────────────────────────────────────────────────────────────
@@ -916,6 +963,8 @@ function LargeListPanel({
   sourceUrl,
   onDone,
   doneLabel,
+  doneIcon,
+  onAddMore,
 }: {
   identified: GeminiMovieMatch[];
   unidentified: GeminiMovieMatch[];
@@ -928,6 +977,10 @@ function LargeListPanel({
    * The parent decides, because it is what knows how the sheet opened.
    */
   doneLabel: string;
+  /** Which way that button's arrow points — see the parent's doneIcon. */
+  doneIcon: 'arrow-back' | 'arrow-forward';
+  /** Shown beside Done when the caller has somewhere to add more from. */
+  onAddMore?: (() => void) | undefined;
 }) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
@@ -947,6 +1000,8 @@ function LargeListPanel({
         sourceUrl={sourceUrl}
         onDone={onDone}
         doneLabel={doneLabel}
+        doneIcon={doneIcon}
+        onAddMore={onAddMore}
       />
     );
   }
@@ -955,7 +1010,7 @@ function LargeListPanel({
     <>
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.scrollContent}>
         <Text style={llStyles.headline}>
-          {identified.length} {countNoun(identified.length)} identified
+          {describeMatches(countKinds(identified))} identified
           {total > identified.length ? ` out of ${total}` : ''}
         </Text>
         {listTitle ? <Text style={llStyles.listName} numberOfLines={2}>{listTitle}</Text> : null}
@@ -1295,7 +1350,7 @@ const makeManualSearchStyles = (c: Palette) => StyleSheet.create({
 
 // ── Main sheet ────────────────────────────────────────────────────────────────
 
-export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, onClose, exitAppOnReturn = true }: ShareFilmSheetProps) {
+export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, onClose, onAddMore, exitAppOnReturn = true }: ShareFilmSheetProps) {
   const styles = useThemedStyles(makeStyles);
   const colors = useColors();
   const [addedCount, setAddedCount] = useState(0);
@@ -1484,16 +1539,34 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
 
   const doneLabel = exitAppOnReturn ? 'Return to previous app' : 'Done';
   const skipLabel = exitAppOnReturn ? 'Return without adding' : 'Close';
+  /**
+   * Which way the arrow points, which is a statement about where the
+   * button goes.
+   *
+   * A share from another app ends by going BACK to that app, so it points
+   * back. Everywhere else — the import screen, the paste box — Done goes
+   * onward into Film Locker, and an arrow pointing back at a button that
+   * takes you forward is the kind of small wrongness nobody can name but
+   * everybody feels.
+   */
+  const doneIcon = exitAppOnReturn ? 'arrow-back' : 'arrow-forward';
 
   const allAdded = candidates.length > 0 && addedCount >= candidates.length;
 
-  // Derive header text
+  // Derive header text.
+  //
+  // Counted by kind rather than called films wholesale: this sheet said
+  // "25 Films Found" whatever was in it, which was true for as long as
+  // only films could be in it and is now wrong on any mixed import.
+  const kinds = countKinds(candidates);
   const headerTitle = candidates.length > 0
-    ? `🎬 ${candidates.length} Film${candidates.length !== 1 ? 's' : ''} Found`
-    : 'No Film Found';
+    ? `🎬 ${describeMatchesTitleCase(kinds)} Found`
+    : 'Nothing Found';
   const headerSub = candidates.length > 0
-    ? (listTitle ? `"${listTitle}" — ${candidates.length} film${candidates.length !== 1 ? 's' : ''} identified` : `${candidates.length} film${candidates.length !== 1 ? 's' : ''} identified from this link`)
-    : 'Gemini could not identify a film in this post';
+    ? (listTitle
+        ? `"${listTitle}" — ${describeMatches(kinds)} identified`
+        : `${describeMatches(kinds)} identified`)
+    : 'Gemini could not identify a film or series in this post';
 
   return (
     <>
@@ -1557,6 +1630,8 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
                 sourceUrl={sourceUrl}
                 onDone={handleReturn}
                 doneLabel={doneLabel}
+                doneIcon={doneIcon}
+                onAddMore={onAddMore}
               />
             ) : candidates.length === 0 ? (
               <>
@@ -1581,11 +1656,23 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
                         the whole point — from an empty sheet they look
                         identical, and each calls for something different.
 
-                        A television series is not a failure at all: the post
-                        was read correctly and Film Locker holds films. Say
-                        so, and do not prefill the search, because a film
-                        search for a programme's name is a dead end that
-                        looks like the app is broken.
+                        A television series is not a failure at all: the
+                        post was read correctly. Do not prefill the search,
+                        because a film search for a programme's name is a
+                        dead end that looks like the app is broken.
+
+                        This branch is now UNREACHABLE on any current build,
+                        and its wording has been corrected rather than
+                        removed. tv_series_name is only ever set by the
+                        pipeline's pass 1b, which runs solely for a caller
+                        that did NOT send X-Film-Locker-Supports-Tv — and
+                        custom-fetch sends it unconditionally. So this is
+                        the safety net for a build that cannot save a
+                        series, and it used to say "Film Locker keeps films
+                        only", which stopped being true when series were
+                        let in. If it ever does show, it now says the thing
+                        that would actually be wrong: the APP is old, not
+                        the locker's remit.
 
                         A title that matched nothing is the app knowing what
                         the post says and failing to resolve it. A screenshot
@@ -1599,7 +1686,7 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
                         someone else's post. */}
                     <Text style={[styles.emptySub, { color: colors.mutedForeground }]}>
                       {tvSeries
-                        ? `“${tvSeries}”${tvSeriesYear ? ` (${tvSeriesYear})` : ''} is a TV series, not a film, so it isn’t one for your locker. Film Locker keeps films only.`
+                        ? `“${tvSeries}”${tvSeriesYear ? ` (${tvSeriesYear})` : ''} is a TV series, and this build of the app can only hold films. Updating to the latest version will let you save it.`
                         : readTitle
                           ? `This post looks like it’s about “${readTitle}”, but that didn’t match a film — it may go by a different title. Search below to add it yourself.`
                           : 'Some posts only show the film on screen. Screenshot the post, then use the camera button in the search bar to read the films out of it.'}
@@ -1630,6 +1717,8 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
                 sourceUrl={sourceUrl}
                 onDone={handleReturn}
                 doneLabel={doneLabel}
+                doneIcon={doneIcon}
+                onAddMore={onAddMore}
               />
             ) : isMultiFilm ? (
               <>
@@ -1734,14 +1823,22 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
 
                 <View style={[styles.footer, { borderTopColor: colors.border }]}>
                   {allAdded ? (
+                    <>
                     <TouchableOpacity
                       style={[styles.returnBtn, { backgroundColor: colors.success }]}
                       onPress={handleReturn}
                       activeOpacity={0.85}
                     >
-                      <Ionicons name="arrow-back" size={18} color={colors.onColor} style={{ marginRight: 8 }} />
+                      <Ionicons name={doneIcon} size={18} color={colors.onColor} style={{ marginRight: 8 }} />
                       <Text style={styles.returnBtnText}>{doneLabel}</Text>
                     </TouchableOpacity>
+                    {onAddMore ? (
+                      <TouchableOpacity onPress={onAddMore} activeOpacity={0.7} style={styles.addMoreBtn}>
+                        <Ionicons name="add" size={16} color={colors.primary} />
+                        <Text style={styles.addMoreText}>Add more</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    </>
                   ) : (
                     <TouchableOpacity
                       style={[styles.returnBtn, { backgroundColor: colors.muted }]}
@@ -1878,6 +1975,14 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     height: 50,
     borderRadius: 12,
   },
+  /* Deliberately quiet, and below Done rather than beside it: the common
+     ending is to go on into the app, and a second equal-weight button
+     turns one obvious action into a choice between two. */
+  addMoreBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 6, paddingVertical: 10, marginTop: 4,
+  },
+  addMoreText: { fontSize: 14, fontFamily: 'Inter_500Medium', color: c.primary },
   returnBtnText: {
     fontSize: 15,
     fontFamily: 'Inter_600SemiBold',

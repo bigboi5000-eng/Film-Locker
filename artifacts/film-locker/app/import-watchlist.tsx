@@ -80,11 +80,29 @@ export default function ImportWatchlistScreen() {
   const [listTitle, setListTitle] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  /** Where this screen hands back to. */
+  /** Skipped, or closed having added nothing: back the way we came. */
   const leave = useCallback(() => {
     if (isOnboarding) router.replace('/(tabs)');
     else router.back();
   }, [isOnboarding, router]);
+
+  /**
+   * Finished, having actually added something.
+   *
+   * Not the same as `leave`. Whichever door you came in by — sign-up,
+   * Settings, the empty watchlist — the thing you want to look at after
+   * importing twenty titles is the list they went into, so Done lands
+   * there rather than back on the screen you left. Which is also why its
+   * arrow points forward.
+   *
+   * dismissAll first so Settings is not left underneath: a back gesture
+   * off the watchlist should leave the app, not reopen the screen the
+   * import was started from.
+   */
+  const finish = useCallback(() => {
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/(tabs)/watchlist');
+  }, [router]);
 
   const show = useCallback((found: GeminiMovieMatch[], title: string | null) => {
     if (found.length === 0) {
@@ -283,13 +301,21 @@ export default function ImportWatchlistScreen() {
           setSheetOpen(false);
           setMatches([]);
           setText('');
-          // At sign-up, how the sheet was closed says what to do next.
-          // Nothing added means the matches were wrong and they want
-          // another go, so stay put. Films added means this step is
-          // finished — leaving somebody staring at an empty paste box
-          // after they have just imported thirty films reads as though
-          // it did not work.
-          if (isOnboarding && addedCount > 0) router.replace('/(tabs)');
+          // How the sheet was closed says what to do next. Nothing added
+          // means the matches were wrong and they want another go, so
+          // stay put. Something added means this is finished — leaving
+          // somebody staring at an empty paste box having just imported
+          // thirty titles reads as though it did not work, which is why
+          // Done carries a forward arrow and lands in the app.
+          //
+          // "Add more" is the way to stay, and it is a separate callback
+          // precisely because this one cannot serve both.
+          if (addedCount > 0) finish();
+        }}
+        onAddMore={() => {
+          setSheetOpen(false);
+          setMatches([]);
+          setText('');
         }}
       />
     </View>
