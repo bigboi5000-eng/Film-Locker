@@ -20,8 +20,8 @@ import {
 // one would stop doing its job on a dark tab bar.
 const BADGE_RED = '#EF4444';
 
-/** People icon with an optional unread count badge */
-function CommunityTabIcon({
+/** Inbox icon with an optional unread count badge */
+function InboxTabIcon({
   color,
   focused,
   unreadCount,
@@ -33,7 +33,7 @@ function CommunityTabIcon({
   const colors = useColors();
   return (
     <View style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name={focused ? 'people' : 'people-outline'} size={22} color={color} />
+      <Ionicons name={focused ? 'mail' : 'mail-outline'} size={22} color={color} />
       {unreadCount > 0 && (
         <View
           style={{
@@ -215,20 +215,31 @@ export default function TabLayout() {
         }}
       />
       {/*
-        Named Community, routed as "notifications".
+        Named Inbox, routed as "notifications".
 
-        The label changed when the tab became three things — a feed, the
-        messages and the people — but the route did not, because push
-        notifications already in flight carry "/(tabs)/notifications" as
-        their destination and anything already installed deep-links to it.
-        Renaming the file would break both for no gain.
+        Inbox because that is what the badge means. The count is unread
+        messages PLUS follow requests waiting on an answer, and a red 3 on
+        "Inbox" explains itself where a red 3 on "Community" could have
+        been anything — which is a fair part of why nobody found the
+        follow requests in here. Both halves are honestly an inbox:
+        somebody has done something that wants an answer.
+
+        Not "Messages", which would drop the people half out of the name
+        entirely and make that exact problem worse. Not "Friends", which
+        is a third word for a relationship the app already calls Film
+        Pals everywhere it matters.
+
+        The route stays "notifications": push notifications already in
+        flight carry "/(tabs)/notifications" as their destination and
+        anything already installed deep-links to it. A label is not an
+        address.
       */}
       <Tabs.Screen
         name="notifications"
         options={{
-          title: 'Community',
+          title: 'Inbox',
           tabBarIcon: ({ color, focused }) => (
-            <CommunityTabIcon color={color} focused={focused} unreadCount={unreadCount} />
+            <InboxTabIcon color={color} focused={focused} unreadCount={unreadCount} />
           ),
           tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
         }}

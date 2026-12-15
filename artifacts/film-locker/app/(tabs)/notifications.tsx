@@ -422,7 +422,7 @@ function NotificationsScreenInner() {
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <Text style={styles.headerTitle}>Community</Text>
+          <Text style={styles.headerTitle}>Inbox</Text>
           {unreadCount > 0 && (
             <View style={styles.headerBadge}>
               <Text style={styles.headerBadgeText}>{unreadCount}</Text>
@@ -458,7 +458,7 @@ function NotificationsScreenInner() {
           onPress={() => setActiveTab('friends')}
           activeOpacity={0.75}
         >
-          <Text style={[styles.tabBtnText, activeTab === 'friends' && styles.tabBtnTextActive]}>Friends</Text>
+          <Text style={[styles.tabBtnText, activeTab === 'friends' && styles.tabBtnTextActive]}>People</Text>
           {incomingRequestCount > 0 && (
             <View style={styles.tabBadge}>
               <Text style={styles.tabBadgeText}>{incomingRequestCount > 9 ? '9+' : incomingRequestCount}</Text>
