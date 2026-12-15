@@ -186,15 +186,20 @@ export default function TabLayout() {
         }}
       />
       {/*
-        Named Films, routed as "watchlist", and holding both lists behind a
-        toggle. The route keeps its name because the share handler and the
-        film modal both navigate to it by path, and a tab's label is not its
-        address.
+        Holds both halves of the locker behind a toggle, so "Watchlist" is
+        strictly narrower than what is in here — the watched films are in
+        it too. Called that anyway: the watchlist is what people open it
+        for and what they came to the app to keep, and "Films" was vague
+        enough that it could have meant any of the four other tabs.
+
+        Label and route agree again now, which they did not while it was
+        called Films. The route cannot move regardless: the share handler
+        and the film modal both navigate to it by path.
       */}
       <Tabs.Screen
         name="watchlist"
         options={{
-          title: 'Films',
+          title: 'Watchlist',
           tabBarIcon: ({ color, focused }) => (
             <Ionicons name={focused ? 'albums' : 'albums-outline'} size={22} color={color} />
           ),
