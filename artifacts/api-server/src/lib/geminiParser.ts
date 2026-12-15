@@ -161,15 +161,28 @@ const SYSTEM_PROMPT =
   "perfectly: whether you recognised it is not the question, whether the person " +
   "sharing this wants it is. This does not apply to lists — every film in a 'Top N' " +
   "or curated list is a subject of the text and scores high.\n\n" +
-  "If the text is a 'Top N', countdown, ranked, or curated list of films " +
-  "(e.g. 'Top 10 Horror Films of All Time', 'My 5 favorite heist movies'), " +
-  "you MUST extract every single title in the list, not just the first few — " +
-  "count the items and keep going until you've covered all of them, even if " +
-  "the list runs to 10, 20, or more entries. Also set list_title to a short, " +
-  "human-readable name for the list (e.g. 'Top 10 Horror Films of All Time') " +
-  "so it can be used as a playlist name. If the text is not a list — a single " +
-  "film mention, a review of one movie, or unrelated content — set list_title " +
-  "to null.";
+  "If the text is a 'Top N', countdown, ranked, or curated list of titles " +
+  "(e.g. 'Top 10 Horror Films of All Time', 'My 5 favorite heist movies', " +
+  "'what I watched in 2025'), you MUST extract every single title in the " +
+  "list, not just the first few — count the items and keep going until " +
+  "you've covered all of them, even if the list runs to 10, 20, or more " +
+  "entries. Also set list_title to a short, human-readable name for the list " +
+  "(e.g. 'Top 10 Horror Films of All Time') so it can be used as a playlist " +
+  "name. If the text is not a list — a single film mention, a review of one " +
+  "title, or unrelated content — set list_title to null.\n\n" +
+  // Spelled out because the rest of this prompt, and most of the text it is
+  // given, talks about films: a pasted watchlist is a flat list of names
+  // with nothing to say which are series, and the model asked to extract
+  // "every title in the list of films" will quietly leave the series out
+  // or return them as media_type 'movie'. Neither shows up as an error.
+  "TELEVISION COUNTS. A pasted watchlist mixes films and series with no " +
+  "marking — a bare line reading 'Chernobyl', 'Shogun', 'Severance' or " +
+  "'The Bear' is a series and must be returned, with media_type 'tv', not " +
+  "skipped and not labelled 'movie'. Decide each title on what it IS, not " +
+  "on what the surrounding text calls the list: a list headed 'films' " +
+  "routinely contains series. A title that exists as both ('Fargo', " +
+  "'Shogun', 'Mare of Easttown') takes the kind the year points at, and " +
+  "the more likely kind when there is no year.";
 
 /**
  * Uses Gemini 2.5 Flash with a structured JSON schema to extract movie

@@ -334,6 +334,26 @@ export async function enrichAndSaveMatches(
     toSave.push(hit);
   });
 
+  // What the two stages each made of the kinds, logged on every run.
+  //
+  // "series did not come through" has four distinct causes and they are
+  // indistinguishable from the outside: the model never named one, it
+  // named one and called it a film, it called it a series and TMDB had
+  // nothing under that name, or the client was not allowed television at
+  // all. Counting both sides says which, so the next report is one log
+  // line rather than another round of reading the code.
+  warn?.(
+    {
+      supportsTv,
+      namedAsTv: sanitised.filter((m) => m.media_type === "tv").length,
+      namedAsMovie: sanitised.filter((m) => m.media_type !== "tv").length,
+      resolvedAsTv: toSave.filter((h) => h.mediaType === "tv").length,
+      resolvedAsMovie: toSave.filter((h) => h.mediaType !== "tv").length,
+      unresolved: enrichedMatches.filter((m) => m.tmdb_id == null).length,
+    },
+    "pipeline: kinds named and resolved",
+  );
+
   // ── Skip all DB writes in dry-run mode ─────────────────────────────────
   if (dryRun) {
     return { matches: enrichedMatches, saved: [], listTitle };

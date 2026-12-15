@@ -86,6 +86,16 @@ const IMAGE_PROMPT =
   "genre, a 'best of' countdown), set list_title to a short name suitable " +
   "for a playlist, e.g. 'Best Films of the 1930s'; otherwise set list_title " +
   "to null. " +
+  // Same reason as the text prompt: a screenshot of somebody's watchlist
+  // is a flat column of names with nothing marking which are series, and
+  // everything else here talks about films and posters. A series left out,
+  // or returned as media_type 'movie', looks like no error at all.
+  "TELEVISION COUNTS. A screenshot of a watchlist or a notes app mixes " +
+  "films and series with no marking — a bare line reading 'Chernobyl', " +
+  "'Shogun', 'Severance' or 'The Bear' is a series and must be returned, " +
+  "with media_type 'tv', not skipped and not labelled 'movie'. Decide each " +
+  "title on what it IS, not on what any heading in the image calls the " +
+  "list. " +
   "Format the result into the requested JSON schema.";
 
 /**
