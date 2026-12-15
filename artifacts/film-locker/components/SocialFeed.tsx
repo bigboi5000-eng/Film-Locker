@@ -55,6 +55,7 @@ import { LoadError } from '@/components/LoadError';
 import { useToast } from '@/components/ToastProvider';
 import { useRequireAccount } from '@/hooks/useRequireAccount';
 import { describeApiError } from '@/lib/apiErrors';
+import { relativeDate } from '@/lib/formatDate';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   useLockerByTitle,
@@ -74,17 +75,6 @@ import type { Palette } from '@/constants/colors';
  */
 const ART_HEIGHT = Math.round(Dimensions.get('window').height * 0.25);
 
-function relative(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d`;
-  return new Date(iso).toLocaleDateString();
-}
 
 /** What they did, as a sentence fragment following their name. */
 function verbFor(item: FeedItem): string {
@@ -289,7 +279,7 @@ function FeedCard({
           {` ${verbFor(item)}`}
         </Text>
         {item.isNew ? <View style={styles.newDot} /> : null}
-        <Text style={styles.headerTime}>{relative(item.at)}</Text>
+        <Text style={styles.headerTime}>{relativeDate(new Date(item.at))}</Text>
       </View>
 
       {/* The artwork. */}

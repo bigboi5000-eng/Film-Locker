@@ -25,21 +25,11 @@ import {
   type ConversationSummary,
   type PublicUserProfile,
 } from '@workspace/api-client-react';
+import { relativeDate } from '@/lib/formatDate';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
 import type { Palette } from '@/constants/colors';
 
-function formatRelative(date: Date): string {
-  const diff = Date.now() - date.getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d`;
-  return date.toLocaleDateString();
-}
 
 /**
  * What the row says happened last.
@@ -109,7 +99,7 @@ function ConversationRow({
           <Text style={[styles.username, unreadCount > 0 && styles.usernameUnread]} numberOfLines={1}>
             {user.username ?? 'Unknown'}
           </Text>
-          <Text style={styles.time}>{formatRelative(new Date(lastItem.createdAt))}</Text>
+          <Text style={styles.time}>{relativeDate(new Date(lastItem.createdAt))}</Text>
         </View>
         <Text style={styles.preview} numberOfLines={1}>
           {describeLast(lastItem, mine)}
