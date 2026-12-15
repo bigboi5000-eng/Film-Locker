@@ -239,6 +239,28 @@ export async function extractMoviesWithGemini(
         movie_title: m.movie_title.trim(),
         release_year: (m.release_year ?? "").trim(),
         confidence_score,
+        // The kind, which this mapper used to leave behind.
+        //
+        // RESPONSE_SCHEMA requires media_type and the model returns it, but
+        // the object built here was assembled field by field and that field
+        // was never copied — so every title extracted from text left as
+        // undefined, and "absent means film" sent all of them to
+        // /search/movie.
+        //
+        // Nothing downstream could notice. The pipeline does look in the
+        // other id space when the first search MISSES, but a series rarely
+        // misses as a film: "Chernobyl", "Severance" and "Fargo" all return
+        // real films, so the fallback never ran and the series came back as
+        // an unrelated film with a similar name. That is worse than being
+        // dropped, and it is why no error appeared anywhere.
+        //
+        // Same rule as the image extractor, which did copy it: only a
+        // literal "tv" or "movie" counts, and anything else is left
+        // undefined so the behaviour is the old film-only one rather than
+        // a guess.
+        ...(m.media_type === "movie" || m.media_type === "tv"
+          ? { media_type: m.media_type }
+          : {}),
       };
     });
 
