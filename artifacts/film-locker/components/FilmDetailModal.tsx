@@ -1028,7 +1028,13 @@ export function FilmDetailModal({
               made it untappable, since the opaque status bar was
               intercepting the touch before it reached the button). */}
           <TouchableOpacity style={[styles.closeBtn, { top: insets.top + 12 }]} onPress={handleClose} hitSlop={12}>
-            <Ionicons name="close" size={22} color={colors.text} />
+            {/* Not colors.text. This button floats over the film's poster,
+                not over the app's background, so it takes its contrast
+                from its own white chip rather than from the theme — and
+                the chip is hardcoded white in both. In dark mode
+                colors.text IS white, so the glyph disappeared into it and
+                the control read as a blank white dot. */}
+            <Ionicons name="close" size={22} color={CLOSE_GLYPH} />
           </TouchableOpacity>
 
           <ScrollView
@@ -1426,6 +1432,15 @@ export function FilmDetailModal({
     </Modal>
   );
 }
+
+/**
+ * The close button's glyph, fixed in both themes.
+ *
+ * It sits on a white chip over artwork that can be any colour at all, so
+ * it is the chip that has to carry the contrast and the glyph that has to
+ * match the chip. Same value as the poster gradients elsewhere.
+ */
+const CLOSE_GLYPH = '#111827';
 
 const makeStyles = (c: Palette) => StyleSheet.create({
   root: { flex: 1, backgroundColor: c.background },
