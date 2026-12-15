@@ -97,12 +97,30 @@ export function collaboratorColorMap(
  * 18px on top of a poster, and five characters there is a smudge. The full
  * name is in the legend at the top of the list, which is what the badge
  * points at.
+ *
+ * Initials longer than two are cut to the FIRST and LAST, not the first
+ * two. Somebody with four names has initials like JPLT, and the first two
+ * of those are two of their forenames — "JP", which is not how anybody is
+ * known. First and last gives JT, which is the pair people actually use
+ * and the one they expect to see.
+ *
+ * That rule is only right for initials. A username is a word, not a
+ * sequence of names, so first-and-last would turn "jakepltanner" into
+ * "JR" — a letter from the start and a letter from the end of one word,
+ * which says nothing. Falling back to a username or an id keeps the first
+ * two, which at least reads as the beginning of the thing it came from.
  */
 export function badgeInitials(person: {
   displayInitials?: string | null;
   username?: string | null;
   clerkId: string;
 }): string {
-  const source = person.displayInitials || person.username || person.clerkId;
-  return source.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+  const initials = (person.displayInitials ?? '').replace(/[^a-zA-Z0-9]/g, '');
+  if (initials.length > 2) {
+    return `${initials[0]}${initials[initials.length - 1]}`.toUpperCase();
+  }
+  if (initials.length > 0) return initials.toUpperCase();
+
+  const fallback = (person.username || person.clerkId || '').replace(/[^a-zA-Z0-9]/g, '');
+  return fallback.slice(0, 2).toUpperCase() || '?';
 }
