@@ -34,7 +34,7 @@ import { webInputReset } from '@/lib/webInputReset';
 import { useToast } from '@/components/ToastProvider';
 import { SHOW_APPLE_SIGN_IN } from '@/lib/appleSignIn';
 import { getOAuthRedirectUrl } from '@/lib/oauthRedirect';
-import { clerkErrorMessage } from '@/lib/clerkErrors';
+import { clerkErrorMessage, clerkUnshownMessage } from '@/lib/clerkErrors';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
 import type { Palette } from '@/constants/colors';
@@ -58,6 +58,8 @@ export default function SignInScreen() {
   const { startSSOFlow } = useSSO();
   const { showToast } = useToast();
 
+  const unshownError = clerkUnshownMessage(errors);
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [mfaCode, setMfaCode] = useState('');
@@ -78,32 +80,56 @@ export default function SignInScreen() {
   // Rendering the form to someone whose session is already gone is correct;
   // rendering nothing never is.
 
-  const handleSignIn = async () => {
-    const { error } = await signIn.password({ emailAddress: email, password });
-    if (error) return;
+  /**
+   * A throw, as opposed to a returned `{ error }`.
+   *
+   * These handlers are onPress callbacks, so a rejection inside one is
+   * unhandled: nothing catches it, nothing renders it, and the screen
+   * simply does not react to the button being pressed. Clerk returns most
+   * failures rather than throwing them — and `errors` plus the banner
+   * above now covers all of those — but a transport-level fault still
+   * comes out as a throw, and that was the last way to press Sign In and
+   * be told nothing whatsoever.
+   */
+  const reportThrow = useCallback((err: unknown, what: string) => {
+    console.error(`${what} threw:`, err);
+    showToast({
+      title: what,
+      subtitle: clerkErrorMessage(err) ?? 'Please try again.',
+      variant: 'error',
+    });
+  }, [showToast]);
 
-    if (signIn.status === 'complete') {
-      await signIn.finalize({
-        navigate: ({ session }) => {
-          if (session?.currentTask) return;
-          router.replace('/(tabs)');
-        },
-      });
-    } else if (signIn.status === 'needs_client_trust') {
-      await signIn.mfa.sendEmailCode();
-    }
+  const handleSignIn = async () => {
+    try {
+      const { error } = await signIn.password({ emailAddress: email, password });
+      if (error) return;
+
+      if (signIn.status === 'complete') {
+        await signIn.finalize({
+          navigate: ({ session }) => {
+            if (session?.currentTask) return;
+            router.replace('/(tabs)');
+          },
+        });
+      } else if (signIn.status === 'needs_client_trust') {
+        await signIn.mfa.sendEmailCode();
+      }
+    } catch (err) { reportThrow(err, 'Could not sign you in'); }
   };
 
   const handleMfaVerify = async () => {
-    await signIn.mfa.verifyEmailCode({ code: mfaCode });
-    if (signIn.status === 'complete') {
-      await signIn.finalize({
-        navigate: ({ session }) => {
-          if (session?.currentTask) return;
-          router.replace('/(tabs)');
-        },
-      });
-    }
+    try {
+      await signIn.mfa.verifyEmailCode({ code: mfaCode });
+      if (signIn.status === 'complete') {
+        await signIn.finalize({
+          navigate: ({ session }) => {
+            if (session?.currentTask) return;
+            router.replace('/(tabs)');
+          },
+        });
+      }
+    } catch (err) { reportThrow(err, 'Could not verify that code'); }
   };
 
   // ── Forgot password ───────────────────────────────────────────────────────
@@ -114,30 +140,36 @@ export default function SignInScreen() {
   // rather than back at this form to type the password they just chose.
 
   const handleSendResetCode = async () => {
-    const { error: createError } = await signIn.create({ identifier: email });
-    if (createError) return;
-    const { error } = await signIn.resetPasswordEmailCode.sendCode();
-    if (error) return;
-    setResetStage('code');
+    try {
+      const { error: createError } = await signIn.create({ identifier: email });
+      if (createError) return;
+      const { error } = await signIn.resetPasswordEmailCode.sendCode();
+      if (error) return;
+      setResetStage('code');
+    } catch (err) { reportThrow(err, 'Could not send a reset code'); }
   };
 
   const handleVerifyResetCode = async () => {
-    const { error } = await signIn.resetPasswordEmailCode.verifyCode({ code: resetCode });
-    if (error) return;
-    setResetStage('password');
+    try {
+      const { error } = await signIn.resetPasswordEmailCode.verifyCode({ code: resetCode });
+      if (error) return;
+      setResetStage('password');
+    } catch (err) { reportThrow(err, 'Could not verify that code'); }
   };
 
   const handleSubmitNewPassword = async () => {
-    const { error } = await signIn.resetPasswordEmailCode.submitPassword({ password: newPassword });
-    if (error) return;
-    if (signIn.status === 'complete') {
-      await signIn.finalize({
-        navigate: ({ session }) => {
-          if (session?.currentTask) return;
-          router.replace('/(tabs)');
-        },
-      });
-    }
+    try {
+      const { error } = await signIn.resetPasswordEmailCode.submitPassword({ password: newPassword });
+      if (error) return;
+      if (signIn.status === 'complete') {
+        await signIn.finalize({
+          navigate: ({ session }) => {
+            if (session?.currentTask) return;
+            router.replace('/(tabs)');
+          },
+        });
+      }
+    } catch (err) { reportThrow(err, 'Could not set your new password'); }
   };
 
   /** Abandon a reset and return to the sign-in form with a clean attempt. */
@@ -216,6 +248,18 @@ export default function SignInScreen() {
           {errors?.fields?.code && (
             <Text style={styles.error}>{errors.fields.code.message}</Text>
           )}
+          {/* Whatever Clerk said that no field slot above is going to
+              show — a wrong password lands under the password box, but an
+              already-live session, a rate limit, a dead network or a field
+              this screen has no slot for had nowhere to appear at all, so
+              a failed sign-in looked like a button that did nothing. */}
+          {unshownError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={styles.errorBannerText}>{unshownError}</Text>
+            </View>
+          ) : null}
+
           <TouchableOpacity
             style={[styles.primaryBtn, (!resetCode || fetchStatus === 'fetching') && styles.btnDisabled]}
             onPress={handleVerifyResetCode}
@@ -265,6 +309,18 @@ export default function SignInScreen() {
           {errors?.fields?.password && (
             <Text style={styles.error}>{errors.fields.password.message}</Text>
           )}
+          {/* Whatever Clerk said that no field slot above is going to
+              show — a wrong password lands under the password box, but an
+              already-live session, a rate limit, a dead network or a field
+              this screen has no slot for had nowhere to appear at all, so
+              a failed sign-in looked like a button that did nothing. */}
+          {unshownError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={styles.errorBannerText}>{unshownError}</Text>
+            </View>
+          ) : null}
+
           <TouchableOpacity
             style={[styles.primaryBtn, (!newPassword || fetchStatus === 'fetching') && styles.btnDisabled]}
             onPress={handleSubmitNewPassword}
@@ -303,6 +359,18 @@ export default function SignInScreen() {
           {errors?.fields?.code && (
             <Text style={styles.error}>{errors.fields.code.message}</Text>
           )}
+          {/* Whatever Clerk said that no field slot above is going to
+              show — a wrong password lands under the password box, but an
+              already-live session, a rate limit, a dead network or a field
+              this screen has no slot for had nowhere to appear at all, so
+              a failed sign-in looked like a button that did nothing. */}
+          {unshownError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={styles.errorBannerText}>{unshownError}</Text>
+            </View>
+          ) : null}
+
           <TouchableOpacity
             style={[styles.primaryBtn, (!mfaCode || fetchStatus === 'fetching') && styles.btnDisabled]}
             onPress={handleMfaVerify}
@@ -384,6 +452,18 @@ export default function SignInScreen() {
               Forgot password?
             </Text>
           </TouchableOpacity>
+
+          {/* Whatever Clerk said that no field slot above is going to
+              show — a wrong password lands under the password box, but an
+              already-live session, a rate limit, a dead network or a field
+              this screen has no slot for had nowhere to appear at all, so
+              a failed sign-in looked like a button that did nothing. */}
+          {unshownError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={styles.errorBannerText}>{unshownError}</Text>
+            </View>
+          ) : null}
 
           {/* Sign in button */}
           <TouchableOpacity
@@ -473,6 +553,15 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   passwordRow: { position: 'relative' },
   passwordInput: { paddingRight: 46 },
   eyeBtn: { position: 'absolute', right: 14, top: 12 },
+  errorBanner: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    backgroundColor: c.destructiveSoft, borderRadius: 10,
+    paddingVertical: 10, paddingHorizontal: 12, marginBottom: 14,
+  },
+  errorBannerText: {
+    flex: 1, fontSize: 13, fontFamily: 'Inter_400Regular',
+    color: c.destructive, lineHeight: 18,
+  },
   error: { fontSize: 12, fontFamily: 'Inter_400Regular', color: c.destructive, marginTop: -10, marginBottom: 10 },
   primaryBtn: {
     backgroundColor: c.primary,

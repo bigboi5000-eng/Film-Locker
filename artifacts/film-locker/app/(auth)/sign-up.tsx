@@ -35,7 +35,7 @@ import { webInputReset } from '@/lib/webInputReset';
 import { useToast } from '@/components/ToastProvider';
 import { SHOW_APPLE_SIGN_IN } from '@/lib/appleSignIn';
 import { getOAuthRedirectUrl } from '@/lib/oauthRedirect';
-import { clerkErrorMessage } from '@/lib/clerkErrors';
+import { clerkErrorMessage, clerkUnshownMessage } from '@/lib/clerkErrors';
 import { PRIVACY_URL, TERMS_URL } from '@/lib/legalLinks';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
@@ -60,6 +60,8 @@ export default function SignUpScreen() {
   const { startSSOFlow } = useSSO();
   const { showToast } = useToast();
 
+  const unshownError = clerkUnshownMessage(errors);
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -73,22 +75,41 @@ export default function SignUpScreen() {
   // Rendering the form to someone whose session is already gone is correct;
   // rendering nothing never is.
 
+  /**
+   * A throw, as opposed to a returned `{ error }`. These are onPress
+   * callbacks, so a rejection in one is unhandled and the screen does not
+   * react at all to the button being pressed. Clerk returns most failures,
+   * which the banner above now shows; a transport fault still throws.
+   */
+  const reportThrow = useCallback((err: unknown, what: string) => {
+    console.error(`${what} threw:`, err);
+    showToast({
+      title: what,
+      subtitle: clerkErrorMessage(err) ?? 'Please try again.',
+      variant: 'error',
+    });
+  }, [showToast]);
+
   const handleSignUp = async () => {
-    const { error } = await signUp.password({ emailAddress: email, password });
-    if (error) return;
-    await signUp.verifications.sendEmailCode();
+    try {
+      const { error } = await signUp.password({ emailAddress: email, password });
+      if (error) return;
+      await signUp.verifications.sendEmailCode();
+    } catch (err) { reportThrow(err, 'Could not create your account'); }
   };
 
   const handleVerify = async () => {
-    await signUp.verifications.verifyEmailCode({ code });
-    if (signUp.status === 'complete') {
-      await signUp.finalize({
-        navigate: ({ session }) => {
-          if (session?.currentTask) return;
-          router.replace('/welcome');
-        },
-      });
-    }
+    try {
+      await signUp.verifications.verifyEmailCode({ code });
+      if (signUp.status === 'complete') {
+        await signUp.finalize({
+          navigate: ({ session }) => {
+            if (session?.currentTask) return;
+            router.replace('/welcome');
+          },
+        });
+      }
+    } catch (err) { reportThrow(err, 'Could not verify that code'); }
   };
 
   const handleOAuth = useCallback(async (strategy: 'oauth_google' | 'oauth_apple') => {
@@ -158,6 +179,18 @@ export default function SignUpScreen() {
             <Text style={styles.error}>{errors.fields.code.message}</Text>
           )}
 
+          {/* Whatever Clerk said that no field slot above is going to
+              show — a wrong password lands under the password box, but an
+              already-live session, a rate limit, a dead network or a field
+              this screen has no slot for had nowhere to appear at all, so
+              a failed sign-in looked like a button that did nothing. */}
+          {unshownError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={styles.errorBannerText}>{unshownError}</Text>
+            </View>
+          ) : null}
+
           <TouchableOpacity
             style={[styles.primaryBtn, (!code || fetchStatus === 'fetching') && styles.btnDisabled]}
             onPress={handleVerify}
@@ -226,6 +259,18 @@ export default function SignUpScreen() {
           {errors?.fields?.password && (
             <Text style={styles.error}>{errors.fields.password.message}</Text>
           )}
+
+          {/* Whatever Clerk said that no field slot above is going to
+              show — a wrong password lands under the password box, but an
+              already-live session, a rate limit, a dead network or a field
+              this screen has no slot for had nowhere to appear at all, so
+              a failed sign-in looked like a button that did nothing. */}
+          {unshownError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={styles.errorBannerText}>{unshownError}</Text>
+            </View>
+          ) : null}
 
           {/* Create account button */}
           <TouchableOpacity
@@ -331,6 +376,15 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   passwordRow: { position: 'relative' },
   passwordInput: { paddingRight: 46 },
   eyeBtn: { position: 'absolute', right: 14, top: 12 },
+  errorBanner: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    backgroundColor: c.destructiveSoft, borderRadius: 10,
+    paddingVertical: 10, paddingHorizontal: 12, marginBottom: 14,
+  },
+  errorBannerText: {
+    flex: 1, fontSize: 13, fontFamily: 'Inter_400Regular',
+    color: c.destructive, lineHeight: 18,
+  },
   error: { fontSize: 12, fontFamily: 'Inter_400Regular', color: c.destructive, marginTop: -10, marginBottom: 10 },
   primaryBtn: {
     backgroundColor: c.primary,
