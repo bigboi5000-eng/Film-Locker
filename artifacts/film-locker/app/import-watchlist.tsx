@@ -243,6 +243,18 @@ export default function ImportWatchlistScreen() {
               </>
             )}
           </TouchableOpacity>
+
+          {/* Only at sign-up. Skip is the loudest thing on this screen for
+              anybody whose list is not to hand, and without this line it
+              reads as a one-time offer — so the cautious answer becomes
+              "do it now, badly" or "never". Pointless on the way in from
+              Settings, which is where it sends you. */}
+          {isOnboarding ? (
+            <Text style={styles.later}>
+              No list to hand? Skip this — you can import one any time from
+              Settings, or from your watchlist while it is empty.
+            </Text>
+          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -311,6 +323,10 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: c.border,
     backgroundColor: c.surfaceSubtle,
     fontSize: 15, fontFamily: 'Inter_400Regular', color: c.text,
+  },
+  later: {
+    fontSize: 13, fontFamily: 'Inter_400Regular', color: c.textFaint,
+    textAlign: 'center', lineHeight: 19, marginTop: 24,
   },
   hint: {
     fontSize: 12, fontFamily: 'Inter_400Regular', color: c.textFaint,
