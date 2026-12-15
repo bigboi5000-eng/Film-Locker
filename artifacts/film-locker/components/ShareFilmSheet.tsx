@@ -67,7 +67,14 @@ interface ShareFilmSheetProps {
    * opened from somewhere with no link behind it.
    */
   sourceUrl?: string | null;
-  onClose: () => void;
+  /**
+   * Dismissed, with the number of films actually added. The import flow
+   * needs that number: closing this sheet having saved nothing means "the
+   * matches were wrong, let me try again", and closing it having saved
+   * thirty means "I am finished". Callers that do not care pass a function
+   * of no arguments, which is still assignable.
+   */
+  onClose: (addedCount: number) => void;
   /**
    * Exit the app after the user is done — correct for the Android share-intent
    * flow, which should return to whatever app the user shared from. Pass
@@ -1455,14 +1462,25 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
     setAddedCount((n) => n + 1);
   }, []);
 
+  /**
+   * Plain dismissal: the backdrop, the header X and Android's back button.
+   * Separate from handleReturn, which also leaves the app on the
+   * share-intent path — these three never did and should not start.
+   * It exists because `onPress={onClose}` would pass the press EVENT as
+   * the count now that onClose takes one.
+   */
+  const dismiss = useCallback(() => {
+    onClose(addedCount);
+  }, [onClose, addedCount]);
+
   const handleReturn = useCallback(() => {
-    onClose();
+    onClose(addedCount);
     if (exitAppOnReturn) {
       setTimeout(() => {
         BackHandler.exitApp();
       }, 200);
     }
-  }, [onClose, exitAppOnReturn]);
+  }, [onClose, exitAppOnReturn, addedCount]);
 
   const doneLabel = exitAppOnReturn ? 'Return to previous app' : 'Done';
   const skipLabel = exitAppOnReturn ? 'Return without adding' : 'Close';
@@ -1479,7 +1497,7 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
 
   return (
     <>
-    <Modal transparent visible={visible} onRequestClose={onClose} animationType="slide" statusBarTranslucent>
+    <Modal transparent visible={visible} onRequestClose={dismiss} animationType="slide" statusBarTranslucent>
       {/*
         Two-layer overlay/backdrop, matching the sheet pattern already used
         elsewhere in this app (app/(tabs)/index.tsx, app/playlist/[id].tsx,
@@ -1498,7 +1516,7 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
         simply don't land on the separate backdrop element.
       */}
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={dismiss} />
         <View
           style={[
             styles.sheet,
@@ -1519,7 +1537,7 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
                 <Text style={[styles.headerTitle, { color: colors.foreground }]}>{headerTitle}</Text>
                 <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>{headerSub}</Text>
               </View>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+              <TouchableOpacity onPress={dismiss} style={styles.closeBtn} hitSlop={8}>
                 <Ionicons name="close" size={20} color={colors.mutedForeground} />
               </TouchableOpacity>
             </View>
@@ -1528,7 +1546,7 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
                 of leaving the backdrop blank with nothing on top of it. */}
             <ErrorBoundary
               key={openId}
-              FallbackComponent={({ error }) => <SheetCrashFallback error={error} onClose={onClose} />}
+              FallbackComponent={({ error }) => <SheetCrashFallback error={error} onClose={dismiss} />}
             >
             {multiMode !== null ? (
               /* Bulk add panel — acts on whatever was checked in the selection list */

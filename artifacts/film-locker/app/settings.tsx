@@ -502,6 +502,18 @@ export default function ProfileScreen() {
           </View>
         ) : null}
 
+        {/* Bringing a list in is offered once, at sign-up, and declining it
+            there must not mean losing it. Somebody who skipped past the
+            prompt and later found a note full of titles needs a way back. */}
+        <View style={styles.card}>
+          <Row
+            icon="download-outline"
+            label="Import a watchlist"
+            value="From a screenshot or pasted text"
+            onPress={() => router.push('/import-watchlist')}
+          />
+        </View>
+
         {/* Username edit */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Account</Text>

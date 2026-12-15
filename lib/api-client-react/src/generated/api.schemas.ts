@@ -282,12 +282,20 @@ export interface AddMovieBody {
 }
 
 export interface AiExtractBody {
+  /**
+     * Free text holding film titles — a pasted list from Notes, a message thread, anything. Gemini pulls the titles out of it. Capped so a runaway paste cannot become a runaway Gemini bill: express.json()'s 100kb default would otherwise let ~25k tokens through, and the import screen caps itself at the same 4000.
+     * @maxLength 4000
+     */
   text: string;
+  /** Identify without saving, so the caller can show what was found and let the user choose. The import flow needs this: a list pasted from somewhere else is exactly where a wrong match is likely, and saving forty films nobody confirmed is worse than asking. */
+  dryRun?: boolean;
 }
 
 export interface AiExtractResponse {
   matches: GeminiMovieMatch[];
   saved: Movie[];
+  /** Suggested playlist name when the pasted text was a curated or ranked list rather than loose titles, null otherwise. The pipeline has always worked this out; this endpoint used to discard it. `nullable`, not merely optional: the handler sends an explicit null and the server validates its own responses, so a plain optional would reject exactly the common case. */
+  listTitle?: string | null;
 }
 
 export interface ProcessSocialLinkBody {

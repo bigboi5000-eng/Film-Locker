@@ -319,6 +319,11 @@ function RootLayoutNav() {
         name="account-setup"
         options={{ headerShown: false, animation: 'slide_from_right', gestureEnabled: false }}
       />
+      {/* Follows account setup at sign-up, and is pushed from Settings or
+          an empty watchlist afterwards. Swipeable: from onboarding it
+          arrives by replace, so there is nothing behind it to go back to,
+          and from the other two there is. */}
+      <Stack.Screen name="import-watchlist" options={{ headerShown: false, animation: 'slide_from_right' }} />
       <Stack.Screen name="discover/[section]" options={{ headerShown: false, animation: 'slide_from_right' }} />
       <Stack.Screen name="inbox/[userId]" options={{ headerShown: false, animation: 'slide_from_right' }} />
       <Stack.Screen name="people" options={{ headerShown: false, animation: 'slide_from_right' }} />

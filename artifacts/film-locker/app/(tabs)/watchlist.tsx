@@ -775,6 +775,20 @@ export default function WatchlistScreen() {
                     ? 'Open a film from your Watchlist and mark it watched to see it here'
                     : 'Search, paste a social link, or ask above for a recommendation'}
               </Text>
+              {/* Only on a genuinely empty watchlist. Under a filter the
+                  films exist and are merely hidden, and in watched mode
+                  an import would not help: what you have seen is not
+                  something another app holds a list of. */}
+              {Object.keys(filters).length === 0 && mode !== 'watched' ? (
+                <TouchableOpacity
+                  style={styles.emptyCta}
+                  onPress={() => router.push('/import-watchlist')}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="download-outline" size={18} color={colors.primary} />
+                  <Text style={styles.emptyCtaText}>Bring a list in</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
             )
           }
@@ -965,6 +979,13 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     marginTop: 16,
     textAlign: 'center',
   },
+  emptyCta: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    marginTop: 20, paddingVertical: 11, paddingHorizontal: 18,
+    borderRadius: 12, backgroundColor: c.primarySoft,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: c.primaryMid,
+  },
+  emptyCtaText: { fontSize: 14, fontFamily: 'Inter_600SemiBold', color: c.primary },
   emptySubtitle: {
     fontSize: 14,
     fontFamily: 'Inter_400Regular',

@@ -63,7 +63,11 @@ export default function AccountSetupScreen() {
     setIsPrivate(Boolean(profile.isPrivate));
   }, [profile]);
 
-  const finish = () => router.replace('/(tabs)');
+  // Both the save button and "Skip for now" come through here, and both
+  // leave somebody with an empty locker — skipping a username does not
+  // mean skipping the list. The import screen's own Skip is what reaches
+  // the tabs, so there is exactly one place to decline this.
+  const finish = () => router.replace('/import-watchlist?from=onboarding');
 
   const handleSave = async () => {
     const trimmedName = username.trim();

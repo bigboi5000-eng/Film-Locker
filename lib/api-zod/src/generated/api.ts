@@ -151,11 +151,16 @@ export const SearchMoviesResponse = zod.object({
 
 
 /**
- * @summary Use Gemini AI to extract movie references from text, enrich each with TMDB data, and automatically save them to the locker.
+ * @summary Use Gemini AI to extract movie references from text and enrich each with TMDB data. Saves them to the locker unless dryRun is set, in which case the matches come back for confirmation and nothing is written.
 
  */
+export const aiExtractBodyTextMax = 4000;
+
+
+
 export const AiExtractBody = zod.object({
-  "text": zod.string()
+  "text": zod.string().max(aiExtractBodyTextMax).describe('Free text holding film titles — a pasted list from Notes, a message thread, anything. Gemini pulls the titles out of it. Capped so a runaway paste cannot become a runaway Gemini bill: express.json()\'s 100kb default would otherwise let ~25k tokens through, and the import screen caps itself at the same 4000.\n'),
+  "dryRun": zod.boolean().optional().describe('Identify without saving, so the caller can show what was found and let the user choose. The import flow needs this: a list pasted from somewhere else is exactly where a wrong match is likely, and saving forty films nobody confirmed is worse than asking.\n')
 })
 
 export const aiExtractResponseSavedItemTmdbRatingMin = 0;
@@ -209,7 +214,8 @@ export const AiExtractResponse = zod.object({
   "isWatched": zod.boolean(),
   "watchedAt": zod.coerce.date().nullish(),
   "addedAt": zod.coerce.date()
-}))
+})),
+  "listTitle": zod.string().nullish().describe('Suggested playlist name when the pasted text was a curated or ranked list rather than loose titles, null otherwise. The pipeline has always worked this out; this endpoint used to discard it. `nullable`, not merely optional: the handler sends an explicit null and the server validates its own responses, so a plain optional would reject exactly the common case.\n')
 })
 
 

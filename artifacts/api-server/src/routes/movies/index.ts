@@ -432,18 +432,24 @@ router.post("/movies/ai-extract", requireAuth, async (req, res): Promise<void> =
     return;
   }
 
-  req.log.info("ai-extract: running Gemini pipeline");
-  const { matches, saved } = await runMoviePipeline(
+  const dryRun = parsed.data.dryRun ?? false;
+
+  req.log.info({ dryRun }, "ai-extract: running Gemini pipeline");
+  const { matches, saved, listTitle } = await runMoviePipeline(
     parsed.data.text,
     (data, msg) => req.log.warn(data, msg),
-    false,
+    dryRun,
     clerkUserId,
+    // treatAsLiteralTitle stays false here, unlike the social-link paths.
+    // It searches TMDB for the WHOLE text as one title when Gemini finds
+    // nothing, which is right for a single title hint and wrong for a
+    // pasted list: forty lines are not the name of a film.
     false,
     { supportsTv: clientSupportsTv(req) },
   );
 
-  req.log.info({ matchCount: matches.length, saved: saved.length }, "ai-extract: complete");
-  res.json(AiExtractResponse.parse({ matches, saved }));
+  req.log.info({ matchCount: matches.length, saved: saved.length, listTitle }, "ai-extract: complete");
+  res.json(AiExtractResponse.parse({ matches, saved, listTitle }));
 });
 
 // POST /movies/process-social-link — process social URL (dry-run or save)

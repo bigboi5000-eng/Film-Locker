@@ -553,7 +553,7 @@ export const getAiExtractUrl = () => {
 }
 
 /**
- * @summary Use Gemini AI to extract movie references from text, enrich each with TMDB data, and automatically save them to the locker.
+ * @summary Use Gemini AI to extract movie references from text and enrich each with TMDB data. Saves them to the locker unless dryRun is set, in which case the matches come back for confirmation and nothing is written.
 
  */
 export const aiExtract = async (aiExtractBody: AiExtractBody, options?: RequestInit): Promise<AiExtractResponse> => {
@@ -602,7 +602,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type AiExtractMutationError = ErrorType<unknown>
 
     /**
- * @summary Use Gemini AI to extract movie references from text, enrich each with TMDB data, and automatically save them to the locker.
+ * @summary Use Gemini AI to extract movie references from text and enrich each with TMDB data. Saves them to the locker unless dryRun is set, in which case the matches come back for confirmation and nothing is written.
 
  */
 export const useAiExtract = <TError = ErrorType<unknown>,
