@@ -248,11 +248,17 @@ export default function ImportWatchlistScreen() {
               anybody whose list is not to hand, and without this line it
               reads as a one-time offer — so the cautious answer becomes
               "do it now, badly" or "never". Pointless on the way in from
-              Settings, which is where it sends you. */}
+              Settings, which is where it sends you.
+              
+              It names Settings alone on purpose. The shortcut on an empty
+              watchlist is the other way here, but mentioning a condition
+              at all made importing itself sound conditional, which it is
+              not: it works with a thousand films already saved, and the
+              sheet unticks the ones you have. */}
           {isOnboarding ? (
             <Text style={styles.later}>
-              No list to hand? Skip this — you can import one any time from
-              Settings, or from your watchlist while it is empty.
+              No list to hand? Skip this — you can import one at any time from
+              Settings.
             </Text>
           ) : null}
         </ScrollView>
