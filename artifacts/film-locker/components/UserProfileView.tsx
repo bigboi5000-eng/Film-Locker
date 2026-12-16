@@ -38,6 +38,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   ScrollView,
+  RefreshControl,
   FlatList,
   Alert,
 } from 'react-native';
@@ -152,7 +153,7 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
   const [selected, setSelected] = useState<ProfileFilmCard | null>(null);
   const lockerStatusByTitle = useLockerStatusByTitle();
 
-  const { data, isLoading } = useGetUserProfile(clerkId, {
+  const { data, isLoading, refetch, isRefetching } = useGetUserProfile(clerkId, {
     query: { queryKey: getGetUserProfileQueryKey(clerkId), enabled: Boolean(clerkId) },
   });
   const { mutateAsync: followUser } = useFollowUser();
@@ -354,7 +355,27 @@ export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileVie
         {headerRight}
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }} showsVerticalScrollIndicator={false}>
+      {/* Pull to refresh.
+          
+          A profile is assembled server-side from half a dozen things that
+          change elsewhere — a playlist made public on its own screen, a
+          film marked watched, a follow accepted from the Inbox — and every
+          one of those has to remember to invalidate this query or the
+          screen quietly goes stale. One of them did not, which is how this
+          came up. Invalidation is still the fix each time; this is the
+          thing that does not need every future caller to get it right. */}
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefetching}
+            onRefresh={() => { void refetch(); }}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
         {/* Hero — their films, dimmed, behind their name. */}
         <View style={styles.hero}>
           <View style={styles.heroPosters}>

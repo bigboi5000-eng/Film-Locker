@@ -23,6 +23,7 @@ import {
   useListMovies,
   getGetPlaylistQueryKey,
   getGetMyPlaylistsQueryKey,
+  getGetUserProfileQueryKey,
   getGetFollowedPlaylistsQueryKey,
   getSearchMoviesQueryKey,
   type PlaylistItem,
@@ -490,7 +491,19 @@ export default function PlaylistScreen() {
   const invalidate = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: getGetPlaylistQueryKey(numericId) });
     await queryClient.invalidateQueries({ queryKey: getGetMyPlaylistsQueryKey() });
-  }, [queryClient, numericId]);
+    // The profile too, and this is the one that was missing.
+    //
+    // A playlist's own screen and "my playlists" are not the only places a
+    // playlist appears: the profile renders a Playlists section, and the
+    // SERVER decides what goes in it — a private one is simply absent from
+    // the response. So flipping a playlist to public changes the profile's
+    // answer without touching anything this screen was invalidating, and
+    // the cached profile stayed as it was until the app was killed and the
+    // cache went with it. That is why it took a restart to appear.
+    if (myClerkId) {
+      await queryClient.invalidateQueries({ queryKey: getGetUserProfileQueryKey(myClerkId) });
+    }
+  }, [queryClient, numericId, myClerkId]);
 
   const handleSave = useCallback(async (data: { name: string; description: string | null; isPublic: boolean }) => {
     try {
