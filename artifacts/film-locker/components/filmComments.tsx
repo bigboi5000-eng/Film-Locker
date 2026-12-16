@@ -35,6 +35,8 @@ import {
   useGetFilmComments,
   usePostFilmComment,
   useDeleteFilmComment,
+  useLikeFilmComment,
+  useUnlikeFilmComment,
   useSubmitReport,
   useBlockUser,
   getGetFilmCommentsQueryKey,
@@ -43,6 +45,7 @@ import {
 } from '@workspace/api-client-react';
 import { StarRating } from '@/components/StarRating';
 import { useToast } from '@/components/ToastProvider';
+import { useRequireAccount } from '@/hooks/useRequireAccount';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { relativeDate } from '@/lib/formatDate';
 import { useColors } from '@/hooks/useColors';
@@ -56,14 +59,30 @@ export type { FilmComment };
 
 // ── Comment row ────────────────────────────────────────────────────────────────
 
+/**
+ * The same red in both themes, like the tab bar's unread badge.
+ *
+ * A liked heart has to read as liked at a glance, and a palette colour
+ * that shifts between light and dark would make it ambiguous in one of
+ * them. Not from the palette for that reason.
+ */
+const LIKE_RED = '#EF4444';
+
 export function CommentRow({
   comment,
   onDelete,
   onReport,
+  onToggleLike,
 }: {
   comment: FilmComment;
   onDelete: (id: number) => void;
   onReport: (comment: FilmComment) => void;
+  /**
+   * Absent where the caller has not wired likes up. The button is then
+   * hidden rather than shown doing nothing — a heart that does not fill
+   * is worse than no heart.
+   */
+  onToggleLike?: (comment: FilmComment) => void;
 }) {
   const colors = useColors();
   const commentStyles = useThemedStyles(makeCommentStyles);
@@ -122,6 +141,44 @@ export function CommentRow({
           )}
         </View>
         <Text style={commentStyles.body}>{comment.body}</Text>
+
+        {/* Under the comment, not in the meta row: that row already holds
+            a name, a star rating, a timestamp and a menu, and on a narrow
+            phone the name is the first thing to get squeezed out.
+
+            The count is hidden at zero rather than shown as "0". Nobody
+            needs telling that nobody has liked something, and a column of
+            zeroes makes a thread look abandoned. */}
+        {onToggleLike ? (
+          <View style={commentStyles.likeRow}>
+            <TouchableOpacity
+              onPress={() => onToggleLike(comment)}
+              hitSlop={10}
+              activeOpacity={0.7}
+              style={commentStyles.likeBtn}
+              accessibilityRole="button"
+              accessibilityLabel={
+                comment.likedByMe ? 'Remove your like' : 'Like this comment'
+              }
+            >
+              <Ionicons
+                name={comment.likedByMe ? 'heart' : 'heart-outline'}
+                size={14}
+                color={comment.likedByMe ? LIKE_RED : colors.textFaint}
+              />
+              {comment.likeCount > 0 ? (
+                <Text
+                  style={[
+                    commentStyles.likeCount,
+                    comment.likedByMe && { color: LIKE_RED },
+                  ]}
+                >
+                  {comment.likeCount}
+                </Text>
+              ) : null}
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -260,6 +317,11 @@ const makeCommentStyles = (c: Palette) => StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
   username: { fontSize: 13, fontFamily: 'Inter_600SemiBold', color: c.text },
   ratingRow: { flexDirection: 'row', gap: 1 },
+  likeRow: { flexDirection: 'row', marginTop: 6 },
+  /* Padded rather than sized: a 14px heart is a 14px target, and the
+     padding plus hitSlop is what makes it pressable with a thumb. */
+  likeBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 2, paddingRight: 8 },
+  likeCount: { fontSize: 12, fontFamily: 'Inter_500Medium', color: c.textFaint },
   time: { fontSize: 12, fontFamily: 'Inter_400Regular', color: c.textFaint },
   deleteBtn: { marginLeft: 'auto' },
   body: { fontSize: 14, fontFamily: 'Inter_400Regular', color: c.textStrong, lineHeight: 20 },
@@ -282,6 +344,7 @@ export function useFilmCommentThread(
 ) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const requireAccount = useRequireAccount();
 
   const [page, setPage] = useState(1);
   const [allComments, setAllComments] = useState<FilmComment[]>([]);
@@ -298,6 +361,8 @@ export function useFilmCommentThread(
   );
   const { mutateAsync: postComment, isPending: posting } = usePostFilmComment();
   const { mutateAsync: deleteComment } = useDeleteFilmComment();
+  const { mutateAsync: likeComment } = useLikeFilmComment();
+  const { mutateAsync: unlikeComment } = useUnlikeFilmComment();
   const { mutateAsync: submitReport, isPending: reportPending } = useSubmitReport();
   const { mutateAsync: blockUser } = useBlockUser();
 
@@ -332,6 +397,58 @@ export function useFilmCommentThread(
       Alert.alert(described.title, described.message);
     }
   }, [commentText, postComment, tmdbId, mediaType, reset]);
+
+  /**
+   * Like or unlike, optimistically.
+   *
+   * Deliberately NOT followed by `reset()`, which every other mutation
+   * here ends with. Resetting refetches page 1 and clears the list, and
+   * the server's ordering is partly BY like count — so liking the comment
+   * you are reading would reshuffle the thread under your thumb and
+   * possibly scroll it off the screen. The ordering settles next time the
+   * thread is opened, which is the right moment for it to change.
+   *
+   * The count comes back on the response, so the number shown is the
+   * server's rather than our guess at it — which matters when somebody
+   * else liked the same comment in between.
+   */
+  const toggleLike = useCallback(
+    async (comment: FilmComment) => {
+      // Here rather than at each call site: the hearts are SHOWN to a
+      // signed-out reader, because the count is part of reading a thread
+      // and hiding them would make a well-liked comment look unremarked
+      // on. Pressing one asks for an account, the same way rating does,
+      // through the same prompt the rest of the app uses.
+      if (!requireAccount('like comments')) return;
+
+      const { id } = comment;
+      const liking = !comment.likedByMe;
+
+      const apply = (likedByMe: boolean, likeCount: number) =>
+        setAllComments((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, likedByMe, likeCount } : c))
+        );
+
+      // Straight away, so the tap feels like it did something. Clamped at
+      // zero: an unlike of a comment whose count has already been
+      // corrected to 0 elsewhere must not show -1 for a moment.
+      apply(liking, Math.max(0, comment.likeCount + (liking ? 1 : -1)));
+
+      try {
+        const res = liking
+          ? await likeComment({ tmdbId, id })
+          : await unlikeComment({ tmdbId, id });
+        apply(res.likedByMe, res.likeCount);
+      } catch (err) {
+        apply(comment.likedByMe, comment.likeCount);
+        const described = describeApiError(err, {
+          action: liking ? 'like that comment' : 'remove your like',
+        });
+        showToast({ title: described.title, subtitle: described.message, variant: 'error' });
+      }
+    },
+    [likeComment, unlikeComment, tmdbId, showToast, requireAccount]
+  );
 
   const remove = useCallback(
     (id: number) => {
@@ -398,6 +515,7 @@ export function useFilmCommentThread(
     post,
     posting,
     remove,
+    toggleLike,
     reset,
     reportTarget,
     setReportTarget,

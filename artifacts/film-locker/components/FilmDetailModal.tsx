@@ -521,7 +521,13 @@ function CommunitySection({
       ) : (
         <>
           {thread.comments.map((c) => (
-            <CommentRow key={c.id} comment={c} onDelete={thread.remove} onReport={thread.setReportTarget} />
+            <CommentRow
+              key={c.id}
+              comment={c}
+              onDelete={thread.remove}
+              onReport={thread.setReportTarget}
+              onToggleLike={thread.toggleLike}
+            />
           ))}
           {thread.hasMore && (
             <TouchableOpacity

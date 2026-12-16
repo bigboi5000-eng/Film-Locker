@@ -107,7 +107,12 @@ export function FilmCommentsSheet({
               data={thread.comments}
               keyExtractor={(c) => String(c.id)}
               renderItem={({ item }) => (
-                <CommentRow comment={item} onDelete={thread.remove} onReport={thread.setReportTarget} />
+                <CommentRow
+                  comment={item}
+                  onDelete={thread.remove}
+                  onReport={thread.setReportTarget}
+                  onToggleLike={thread.toggleLike}
+                />
               )}
               style={styles.list}
               contentContainerStyle={styles.listContent}

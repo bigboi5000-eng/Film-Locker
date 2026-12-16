@@ -458,6 +458,18 @@ export interface FilmComment {
      * @maximum 5
      */
   rating: number | null;
+  /** How many people have liked this comment. A COUNT over film_comment_likes rather than a stored counter, so it cannot drift away from the rows it is counting. */
+  likeCount: number;
+  /** Whether the authenticated caller is one of them. Always false for a signed-out caller, who has no like to have left — the button is shown but prompts for an account. */
+  likedByMe: boolean;
+}
+
+/**
+ * What the comment's likes look like now. Returned by both the like and the unlike call so a caller can update one row in place instead of refetching a page of comments to learn a number it already caused.
+ */
+export interface CommentLikeResponse {
+  likeCount: number;
+  likedByMe: boolean;
 }
 
 export interface FilmCommentsResponse {

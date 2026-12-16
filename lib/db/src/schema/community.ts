@@ -71,6 +71,38 @@ export const filmCommentsTable = pgTable("film_comments", {
     .defaultNow(),
 });
 
+/**
+ * One row per person per comment they have liked.
+ *
+ * A row rather than a counter on film_comments. A counter cannot answer
+ * "have I liked this one", which every comment in a list has to show, and
+ * it drifts the first time an increment lands without its decrement. The
+ * count is a COUNT; the unique index is what makes a double tap a no-op.
+ *
+ * No foreign key, in keeping with the rest of this schema — Clerk ids are
+ * plain text columns and nothing here uses referential integrity. So
+ * deleting a comment has to delete its likes explicitly, which the DELETE
+ * route does.
+ */
+export const filmCommentLikesTable = pgTable(
+  "film_comment_likes",
+  {
+    id: serial("id").primaryKey(),
+    commentId: integer("comment_id").notNull(),
+    userId: text("user_id").notNull(), // Clerk user ID
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    commentUser: uniqueIndex("film_comment_likes_comment_user_idx").on(
+      t.commentId,
+      t.userId
+    ),
+  })
+);
+
 export type FilmCommunityRating =
   typeof filmCommunityRatingsTable.$inferSelect;
 export type FilmComment = typeof filmCommentsTable.$inferSelect;
+export type FilmCommentLike = typeof filmCommentLikesTable.$inferSelect;

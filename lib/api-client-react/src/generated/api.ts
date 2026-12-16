@@ -28,6 +28,7 @@ import type {
   BlockUserBody,
   BlockUserResponse,
   CollaboratorsResponse,
+  CommentLikeResponse,
   ConversationFeedItem,
   ConversationsResponse,
   CreatePlaylistBody,
@@ -1940,6 +1941,152 @@ export const useDeleteFilmComment = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getDeleteFilmCommentMutationOptions(options));
+    }
+
+export const getLikeFilmCommentUrl = (tmdbId: number,
+    id: number,) => {
+
+
+
+
+  return `/api/films/${tmdbId}/comments/${id}/like`
+}
+
+/**
+ * Idempotent: liking a comment already liked succeeds and changes nothing, because the insert is ON CONFLICT DO NOTHING against the unique index on (comment_id, user_id). The response carries the count afterwards so the caller does not have to refetch the page to show it.
+ * @summary Like a comment (auth required)
+ */
+export const likeFilmComment = async (tmdbId: number,
+    id: number, options?: RequestInit): Promise<CommentLikeResponse> => {
+
+  return customFetch<CommentLikeResponse>(getLikeFilmCommentUrl(tmdbId,id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getLikeFilmCommentMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof likeFilmComment>>, TError,{tmdbId: number;id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof likeFilmComment>>, TError,{tmdbId: number;id: number}, TContext> => {
+
+const mutationKey = ['likeFilmComment'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof likeFilmComment>>, {tmdbId: number;id: number}> = (props) => {
+          const {tmdbId,id} = props ?? {};
+
+          return  likeFilmComment(tmdbId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LikeFilmCommentMutationResult = NonNullable<Awaited<ReturnType<typeof likeFilmComment>>>
+
+    export type LikeFilmCommentMutationError = ErrorType<void>
+
+    /**
+ * @summary Like a comment (auth required)
+ */
+export const useLikeFilmComment = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof likeFilmComment>>, TError,{tmdbId: number;id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof likeFilmComment>>,
+        TError,
+        {tmdbId: number;id: number},
+        TContext
+      > => {
+      return useMutation(getLikeFilmCommentMutationOptions(options));
+    }
+
+export const getUnlikeFilmCommentUrl = (tmdbId: number,
+    id: number,) => {
+
+
+
+
+  return `/api/films/${tmdbId}/comments/${id}/like`
+}
+
+/**
+ * Also idempotent: removing a like that is not there succeeds and returns the unchanged count.
+ * @summary Remove your like from a comment (auth required)
+ */
+export const unlikeFilmComment = async (tmdbId: number,
+    id: number, options?: RequestInit): Promise<CommentLikeResponse> => {
+
+  return customFetch<CommentLikeResponse>(getUnlikeFilmCommentUrl(tmdbId,id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+export const getUnlikeFilmCommentMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlikeFilmComment>>, TError,{tmdbId: number;id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof unlikeFilmComment>>, TError,{tmdbId: number;id: number}, TContext> => {
+
+const mutationKey = ['unlikeFilmComment'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unlikeFilmComment>>, {tmdbId: number;id: number}> = (props) => {
+          const {tmdbId,id} = props ?? {};
+
+          return  unlikeFilmComment(tmdbId,id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UnlikeFilmCommentMutationResult = NonNullable<Awaited<ReturnType<typeof unlikeFilmComment>>>
+
+    export type UnlikeFilmCommentMutationError = ErrorType<void>
+
+    /**
+ * @summary Remove your like from a comment (auth required)
+ */
+export const useUnlikeFilmComment = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unlikeFilmComment>>, TError,{tmdbId: number;id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof unlikeFilmComment>>,
+        TError,
+        {tmdbId: number;id: number},
+        TContext
+      > => {
+      return useMutation(getUnlikeFilmCommentMutationOptions(options));
     }
 
 export const getUpdatePushTokenUrl = () => {

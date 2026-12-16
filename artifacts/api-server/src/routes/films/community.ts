@@ -5,6 +5,7 @@ import {
   db,
   filmCommunityRatingsTable,
   filmCommentsTable,
+  filmCommentLikesTable,
   usersTable,
   followsTable,
   moviesTable,
@@ -24,6 +25,9 @@ import {
   PostFilmCommentBody,
   PostFilmCommentResponse,
   DeleteFilmCommentParams,
+  LikeFilmCommentParams,
+  LikeFilmCommentResponse,
+  UnlikeFilmCommentParams,
 } from "@workspace/api-zod";
 import { requireAuth, type AuthedRequest } from "../../middlewares/requireAuth";
 import { moderateText } from "../../lib/moderateText";
@@ -227,6 +231,45 @@ router.delete("/films/:tmdbId/community-rating", requireAuth, async (req, res): 
   );
 });
 
+/**
+ * How comments are ordered: liked ones rise, new ones get a hearing.
+ *
+ *     (likes + 1) / (age_in_hours + 2) ^ GRAVITY
+ *
+ * Plain "most liked, then newest" would bury every new comment under the
+ * same handful for ever — nothing can earn a like from the bottom of a
+ * list nobody scrolls. Plain newest-first, which is what this was, throws
+ * away the signal the likes are there to provide. The shape is Hacker
+ * News', and the two constants are the whole of the tuning:
+ *
+ *   • `+ 1` on the likes, so age still separates comments that have none.
+ *     Without it every unliked comment scores zero and ties, and Postgres
+ *     may return them in any order at all.
+ *   • `+ 2` on the hours, so a comment posted seconds ago is not dividing
+ *     by something near zero and parked at the top for a minute.
+ *   • GRAVITY 0.5, well below HN's 1.2, because this is a film's comment
+ *     list and not a front page: a handful of likes is a lot here, and a
+ *     steeper curve would let recency swamp them. At 0.5 a day-old
+ *     comment with five likes outranks a brand-new one with none, and a
+ *     week-old one with five does not — which is about right.
+ *
+ * Computed from now() on every request, so the ordering drifts between a
+ * request for page 1 and page 2. The decay is slow enough that nothing
+ * moves across a page boundary in the seconds between them.
+ */
+const COMMENT_SCORE_GRAVITY = 0.5;
+const COMMENT_SCORE = sql`
+  (
+    (
+      SELECT count(*) FROM ${filmCommentLikesTable}
+      WHERE ${filmCommentLikesTable.commentId} = ${filmCommentsTable.id}
+    ) + 1
+  ) / power(
+    (extract(epoch FROM (now() - ${filmCommentsTable.createdAt})) / 3600) + 2,
+    ${COMMENT_SCORE_GRAVITY}
+  )
+`;
+
 // ── GET /films/:tmdbId/comments ───────────────────────────────────────────────
 
 router.get("/films/:tmdbId/comments", async (req, res): Promise<void> => {
@@ -292,6 +335,21 @@ router.get("/films/:tmdbId/comments", async (req, res): Promise<void> => {
       username: usersTable.username,
       avatarUrl: usersTable.avatarUrl,
       rating: filmCommunityRatingsTable.rating,
+      likeCount: sql<number>`(
+        SELECT count(*) FROM ${filmCommentLikesTable}
+        WHERE ${filmCommentLikesTable.commentId} = ${filmCommentsTable.id}
+      )`.as("like_count"),
+      // Correlated rather than joined, so a comment with forty likes is
+      // still one row. A join against the likes table would multiply this
+      // page by the number of likers and need a GROUP BY over every
+      // selected column to put it back.
+      likedByMe: clerkUserId
+        ? sql<boolean>`EXISTS (
+            SELECT 1 FROM ${filmCommentLikesTable}
+            WHERE ${filmCommentLikesTable.commentId} = ${filmCommentsTable.id}
+              AND ${filmCommentLikesTable.userId} = ${clerkUserId}
+          )`.as("liked_by_me")
+        : sql<boolean>`false`.as("liked_by_me"),
     })
     .from(filmCommentsTable)
     // Inner, not left: a comment whose author row is missing has no privacy
@@ -308,7 +366,7 @@ router.get("/films/:tmdbId/comments", async (req, res): Promise<void> => {
       )
     )
     .where(visibleToViewer)
-    .orderBy(desc(filmCommentsTable.createdAt))
+    .orderBy(desc(COMMENT_SCORE), desc(filmCommentsTable.createdAt))
     .limit(PAGE_SIZE + 1)
     .offset(offset);
 
@@ -328,6 +386,11 @@ router.get("/films/:tmdbId/comments", async (req, res): Promise<void> => {
       updatedAt: r.updatedAt,
       isOwn: clerkUserId ? r.userId === clerkUserId : false,
       rating: r.rating ?? null,
+      // count() comes back as a string from pg for bigint, and the
+      // response schema wants a number — Number() rather than ?? 0, since
+      // "0" is truthy and would survive a nullish check unconverted.
+      likeCount: Number(r.likeCount ?? 0),
+      likedByMe: Boolean(r.likedByMe),
     }));
 
   res.json(GetFilmCommentsResponse.parse({ comments, page, hasMore }));
@@ -440,7 +503,143 @@ router.delete("/films/:tmdbId/comments/:id", requireAuth, async (req, res): Prom
     return;
   }
 
+  // Nothing in this schema uses foreign keys, so the likes do not go with
+  // the comment on their own. Left behind they are invisible rows against
+  // an id that no longer exists — until serial hands that id to a new
+  // comment, which would then be born with somebody else's likes on it.
+  //
+  // After the delete, not before: a failed delete must not take the likes
+  // of a comment that is still there. Awaited rather than fired off,
+  // because a rejected floating promise is how this codebase loses things.
+  await db
+    .delete(filmCommentLikesTable)
+    .where(eq(filmCommentLikesTable.commentId, id));
+
   res.sendStatus(204);
 });
+
+// ── POST / DELETE /films/:tmdbId/comments/:id/like ───────────────────────────
+
+/**
+ * The comment, if this caller is allowed to see it.
+ *
+ * A like is a write against somebody else's row, so it has to answer the
+ * same visibility question the list does — and answer it the same way. A
+ * blocked author's comment is a 404 here exactly as it is there, so
+ * nothing about the like endpoints tells you a block exists.
+ */
+async function findLikeableComment(
+  commentId: number,
+  tmdbId: number,
+  clerkUserId: string
+): Promise<{ id: number } | null> {
+  const blockedIds = await getMutualBlockSet(clerkUserId);
+
+  const [row] = await db
+    .select({ id: filmCommentsTable.id })
+    .from(filmCommentsTable)
+    .innerJoin(usersTable, eq(filmCommentsTable.userId, usersTable.clerkId))
+    .where(
+      and(
+        eq(filmCommentsTable.id, commentId),
+        eq(filmCommentsTable.tmdbId, tmdbId),
+        blockedIds.size > 0
+          ? notInArray(filmCommentsTable.userId, [...blockedIds])
+          : undefined,
+        or(
+          eq(usersTable.isPrivate, false),
+          eq(filmCommentsTable.userId, clerkUserId),
+          sql`EXISTS (
+            SELECT 1 FROM ${followsTable}
+            WHERE ${followsTable.followerId} = ${clerkUserId}
+              AND ${followsTable.followeeId} = ${filmCommentsTable.userId}
+              AND ${followsTable.status} = 'accepted'
+          )`
+        )
+      )
+    );
+
+  return row ?? null;
+}
+
+/** The state both endpoints answer with, read after the write. */
+async function likeState(
+  commentId: number,
+  clerkUserId: string
+): Promise<{ likeCount: number; likedByMe: boolean }> {
+  const rows = await db
+    .select({ userId: filmCommentLikesTable.userId })
+    .from(filmCommentLikesTable)
+    .where(eq(filmCommentLikesTable.commentId, commentId));
+
+  return {
+    likeCount: rows.length,
+    likedByMe: rows.some((r) => r.userId === clerkUserId),
+  };
+}
+
+router.post(
+  "/films/:tmdbId/comments/:id/like",
+  requireAuth,
+  async (req, res): Promise<void> => {
+    const { clerkUserId } = req as AuthedRequest;
+
+    const params = LikeFilmCommentParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const { tmdbId, id } = params.data;
+
+    const comment = await findLikeableComment(id, tmdbId, clerkUserId);
+    if (!comment) {
+      res.status(404).json({ error: "Comment not found" });
+      return;
+    }
+
+    // Idempotent by way of the unique index rather than a read-then-write:
+    // two taps arriving together would both find no row and both insert.
+    await db
+      .insert(filmCommentLikesTable)
+      .values({ commentId: id, userId: clerkUserId })
+      .onConflictDoNothing();
+
+    res.json(LikeFilmCommentResponse.parse(await likeState(id, clerkUserId)));
+  }
+);
+
+router.delete(
+  "/films/:tmdbId/comments/:id/like",
+  requireAuth,
+  async (req, res): Promise<void> => {
+    const { clerkUserId } = req as AuthedRequest;
+
+    const params = UnlikeFilmCommentParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const { tmdbId, id } = params.data;
+
+    const comment = await findLikeableComment(id, tmdbId, clerkUserId);
+    if (!comment) {
+      res.status(404).json({ error: "Comment not found" });
+      return;
+    }
+
+    // No row to delete is a success, not a 404: the caller asked for this
+    // like to be gone and it is gone.
+    await db
+      .delete(filmCommentLikesTable)
+      .where(
+        and(
+          eq(filmCommentLikesTable.commentId, id),
+          eq(filmCommentLikesTable.userId, clerkUserId)
+        )
+      );
+
+    res.json(LikeFilmCommentResponse.parse(await likeState(id, clerkUserId)));
+  }
+);
 
 export default router;

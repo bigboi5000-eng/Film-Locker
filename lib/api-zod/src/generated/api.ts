@@ -891,7 +891,9 @@ export const GetFilmCommentsResponse = zod.object({
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date(),
   "isOwn": zod.boolean().describe('True when the authenticated user authored this comment'),
-  "rating": zod.number().min(getFilmCommentsResponseCommentsItemRatingMin).max(getFilmCommentsResponseCommentsItemRatingMax).multipleOf(getFilmCommentsResponseCommentsItemRatingMultipleOf).nullable().describe('The author\'s own community star rating for this film, in half-star steps, if they\'ve left one.\n')
+  "rating": zod.number().min(getFilmCommentsResponseCommentsItemRatingMin).max(getFilmCommentsResponseCommentsItemRatingMax).multipleOf(getFilmCommentsResponseCommentsItemRatingMultipleOf).nullable().describe('The author\'s own community star rating for this film, in half-star steps, if they\'ve left one.\n'),
+  "likeCount": zod.number().describe('How many people have liked this comment. A COUNT over film_comment_likes rather than a stored counter, so it cannot drift away from the rows it is counting.\n'),
+  "likedByMe": zod.boolean().describe('Whether the authenticated caller is one of them. Always false for a signed-out caller, who has no like to have left — the button is shown but prompts for an account.\n')
 })),
   "page": zod.number(),
   "hasMore": zod.boolean()
@@ -935,7 +937,9 @@ export const PostFilmCommentResponse = zod.object({
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date(),
   "isOwn": zod.boolean().describe('True when the authenticated user authored this comment'),
-  "rating": zod.number().min(postFilmCommentResponseRatingMin).max(postFilmCommentResponseRatingMax).multipleOf(postFilmCommentResponseRatingMultipleOf).nullable().describe('The author\'s own community star rating for this film, in half-star steps, if they\'ve left one.\n')
+  "rating": zod.number().min(postFilmCommentResponseRatingMin).max(postFilmCommentResponseRatingMax).multipleOf(postFilmCommentResponseRatingMultipleOf).nullable().describe('The author\'s own community star rating for this film, in half-star steps, if they\'ve left one.\n'),
+  "likeCount": zod.number().describe('How many people have liked this comment. A COUNT over film_comment_likes rather than a stored counter, so it cannot drift away from the rows it is counting.\n'),
+  "likedByMe": zod.boolean().describe('Whether the authenticated caller is one of them. Always false for a signed-out caller, who has no like to have left — the button is shown but prompts for an account.\n')
 })
 
 
@@ -948,6 +952,36 @@ export const DeleteFilmCommentParams = zod.object({
 })
 
 export const DeleteFilmCommentResponse = zod.void()
+
+
+/**
+ * Idempotent: liking a comment already liked succeeds and changes nothing, because the insert is ON CONFLICT DO NOTHING against the unique index on (comment_id, user_id). The response carries the count afterwards so the caller does not have to refetch the page to show it.
+ * @summary Like a comment (auth required)
+ */
+export const LikeFilmCommentParams = zod.object({
+  "tmdbId": zod.coerce.number(),
+  "id": zod.coerce.number()
+})
+
+export const LikeFilmCommentResponse = zod.object({
+  "likeCount": zod.number(),
+  "likedByMe": zod.boolean()
+}).describe('What the comment\'s likes look like now. Returned by both the like and the unlike call so a caller can update one row in place instead of refetching a page of comments to learn a number it already caused.\n')
+
+
+/**
+ * Also idempotent: removing a like that is not there succeeds and returns the unchanged count.
+ * @summary Remove your like from a comment (auth required)
+ */
+export const UnlikeFilmCommentParams = zod.object({
+  "tmdbId": zod.coerce.number(),
+  "id": zod.coerce.number()
+})
+
+export const UnlikeFilmCommentResponse = zod.object({
+  "likeCount": zod.number(),
+  "likedByMe": zod.boolean()
+}).describe('What the comment\'s likes look like now. Returned by both the like and the unlike call so a caller can update one row in place instead of refetching a page of comments to learn a number it already caused.\n')
 
 
 /**

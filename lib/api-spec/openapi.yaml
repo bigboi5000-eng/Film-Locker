@@ -613,6 +613,72 @@ paths:
         "204":
           description: Comment deleted
 
+  /films/{tmdbId}/comments/{id}/like:
+    post:
+      operationId: likeFilmComment
+      tags: [movies]
+      summary: Like a comment (auth required)
+      description: >
+        Idempotent: liking a comment already liked succeeds and changes
+        nothing, because the insert is ON CONFLICT DO NOTHING against the
+        unique index on (comment_id, user_id). The response carries the
+        count afterwards so the caller does not have to refetch the page
+        to show it.
+      parameters:
+        - name: tmdbId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Like recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommentLikeResponse"
+        "401":
+          description: Unauthorized
+        "404":
+          description: >
+            No such comment, or one the caller may not see. A blocked
+            author's comment reads as 404 like everywhere else, so the
+            response never reveals that a block exists.
+    delete:
+      operationId: unlikeFilmComment
+      tags: [movies]
+      summary: Remove your like from a comment (auth required)
+      description: >
+        Also idempotent: removing a like that is not there succeeds and
+        returns the unchanged count.
+      parameters:
+        - name: tmdbId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Like removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommentLikeResponse"
+        "401":
+          description: Unauthorized
+        "404":
+          description: No such comment, or one the caller may not see
+
   /users/push-token:
     put:
       operationId: updatePushToken
@@ -2550,6 +2616,18 @@ components:
           description: >
             The author's own community star rating for this film, in
             half-star steps, if they've left one.
+        likeCount:
+          type: integer
+          description: >
+            How many people have liked this comment. A COUNT over
+            film_comment_likes rather than a stored counter, so it cannot
+            drift away from the rows it is counting.
+        likedByMe:
+          type: boolean
+          description: >
+            Whether the authenticated caller is one of them. Always false
+            for a signed-out caller, who has no like to have left — the
+            button is shown but prompts for an account.
       required:
         - id
         - tmdbId
@@ -2559,6 +2637,24 @@ components:
         - updatedAt
         - isOwn
         - rating
+        - likeCount
+        - likedByMe
+
+    CommentLikeResponse:
+      type: object
+      description: >
+        What the comment's likes look like now. Returned by both the like
+        and the unlike call so a caller can update one row in place
+        instead of refetching a page of comments to learn a number it
+        already caused.
+      properties:
+        likeCount:
+          type: integer
+        likedByMe:
+          type: boolean
+      required:
+        - likeCount
+        - likedByMe
 
     FilmCommentsResponse:
       type: object
