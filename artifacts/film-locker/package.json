@@ -29,7 +29,7 @@
     "babel-preset-expo": "~54.0.11",
     "expo": "~54.0.27",
     "expo-auth-session": "~7.0.11",
-    "expo-blur": "~15.0.8",
+    "expo-blur": "~58.0.6",
     "expo-constants": "~18.0.11",
     "expo-crypto": "~15.0.9",
     "expo-font": "~14.0.10",
@@ -62,11 +62,15 @@
     "zod-validation-error": "^3.4.0"
   },
   "dependencies": {
+    "@react-navigation/material-top-tabs": "7.8.3",
+    "@react-navigation/native": "7.1.19",
     "expo-build-properties": "^1.0.10",
     "expo-file-system": "~19.0.23",
     "expo-localization": "~17.0.9",
     "expo-notifications": "^0.32.17",
     "expo-share-intent": "^5.1.1",
-    "expo-sharing": "~14.0.8"
+    "expo-sharing": "~14.0.8",
+    "react-native-pager-view": "10.0.3",
+    "react-native-tab-view": "4.3.5"
   }
 }
