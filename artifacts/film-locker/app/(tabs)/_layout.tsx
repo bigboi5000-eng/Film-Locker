@@ -1,14 +1,6 @@
 import React, { useEffect } from 'react';
 import { withLayoutContext } from 'expo-router';
-import {
-  createMaterialTopTabNavigator,
-  type MaterialTopTabNavigationOptions,
-  type MaterialTopTabNavigationEventMap,
-} from '@react-navigation/material-top-tabs';
-import type {
-  ParamListBase,
-  TabNavigationState,
-} from '@react-navigation/native';
+import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';
 import { useAuth, useUser } from '@clerk/expo';
 import { IslandTabBar } from '@/components/IslandTabBar';
 import {
@@ -46,12 +38,13 @@ import {
  */
 const { Navigator } = createMaterialTopTabNavigator();
 
-const SwipeTabs = withLayoutContext<
-  MaterialTopTabNavigationOptions,
-  typeof Navigator,
-  TabNavigationState<ParamListBase>,
-  MaterialTopTabNavigationEventMap
->(Navigator);
+// Inferred rather than parameterised. The explicit generics wanted
+// ParamListBase and TabNavigationState from @react-navigation/native,
+// which this package does not depend on directly — it reaches it only
+// through expo-router, and under pnpm's strict layout a transitive
+// dependency is not on the import path. That resolves here and fails in
+// a bundler, which is the worst way to find out.
+const SwipeTabs = withLayoutContext(Navigator);
 
 export default function TabLayout() {
   const { isSignedIn, isLoaded, getToken } = useAuth();
