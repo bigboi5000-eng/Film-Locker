@@ -180,6 +180,41 @@ check these packages when the deadline nears rather than hunting through
 app code. Expo SDK 54 enables edge-to-edge unconditionally on Android 16
 (which this app targets), so there is nothing to opt into either.
 
+### Play Console: production access granted
+
+Granted, so a release reaches everyone rather than a closed test list.
+Two things follow from that, and the first has caught this project out
+before.
+
+**What is sitting in Play Console is not what to release.** The `.aab`
+uploaded while testing was built from `01cbc96`, which predates R8, the
+television fix, and everything since. Releasing it to production would
+publish a build whose Obfuscation is still 1% — the warning above would
+stand, having already been fixed — and in which a series named in a
+pasted list or a caption resolves to a similarly-named film. A
+production release needs a FRESH `.aab` from the commit that was
+actually tested.
+
+**The order matters now in a way it did not before.** A closed test is
+recoverable by handing out another build; a production release is not,
+and the Play rollout has to be halted and replaced. So:
+
+1. Test the preview APK — the same commit, minified the same way, since
+   both EAS profiles are release builds.
+2. Build the production `.aab` from that exact commit, not from
+   whatever `main` has reached since.
+3. Upload, and use a staged rollout rather than 100% on the first
+   release.
+
+`versionCode` needs no hand-editing: `eas.json` sets
+`appVersionSource: remote` with `autoIncrement` on the production
+profile, so each production build takes the next one.
+
+The dependency list in the edge-to-edge table above is no longer
+complete — `react-native-pager-view` and `expo-blur` were added for the
+swipeable tabs and the floating tab bar. Re-read Play's warning after
+the next upload rather than assuming the same three packages.
+
 ### 5.1.1(v) — registration walls, rejected three times
 
 The same guideline came back three times, each time for a different wall,
