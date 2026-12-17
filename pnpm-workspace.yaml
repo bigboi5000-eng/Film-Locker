@@ -71,6 +71,21 @@ overrides:
   '@tailwindcss/oxide>@tailwindcss/oxide-linux-x64-musl': '-'
   '@tailwindcss/oxide>@tailwindcss/oxide-win32-arm64-msvc': '-'
   '@tailwindcss/oxide>@tailwindcss/oxide-win32-x64-msvc': '-'
+  # One copy of react-native-pager-view, across the whole tree.
+  #
+  # A native module cannot be duplicated: exactly one version compiles
+  # into the APK — whatever artifacts/film-locker declares — and any JS
+  # resolving a DIFFERENT copy calls into a native component that is not
+  # there. That throws at render, React catches it, and the app shows
+  # "Something went wrong" with nothing in the build log to say why.
+  #
+  # It happened. pager-view went in at 10.0.3; pinning it back to 6.9.1
+  # for SDK 54 left react-native-tab-view — the package that actually
+  # drives the pager under material-top-tabs — still bound to 10.0.3 in
+  # the lockfile. The app shipped 6.9.1's native side and ran 10.0.3's
+  # JavaScript against it. `autoInstallPeers: false` is why that does
+  # not correct itself: an unmet peer keeps whatever resolved first.
+  react-native-pager-view: 6.9.1
   esbuild: 0.27.3
   esbuild>@esbuild/aix-ppc64: '-'
   esbuild>@esbuild/android-arm: '-'
