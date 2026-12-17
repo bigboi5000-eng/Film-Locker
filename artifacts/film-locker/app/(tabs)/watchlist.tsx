@@ -12,6 +12,8 @@ import {
   ActivityIndicator,
   RefreshControl,
   Animated,
+  Dimensions,
+  PanResponder,
   type LayoutChangeEvent,
 } from 'react-native';
 import { useToast } from '@/components/ToastProvider';
@@ -111,43 +113,41 @@ type FilmsMode = 'watchlist' | 'watched';
  * because a swipe left from it reaching Watched and then the Feed tab
  * matches the order the bottom bar reads in.
  */
+const MODE_PAGES: FilmsMode[] = ['watchlist', 'watched'];
+
 /**
- * The two halves, left to right, and the ROUTE each one lives at.
+ * A page of the slider is one screen wide, which is what makes the row
+ * of two grids exactly two screens.
  *
- * The order here is the order they sit in the tab pager, so a swipe runs
- * Home → Watchlist → Watched → Feed. The folder tabs are drawn from the
- * same array, so what the tabs show and where a swipe goes cannot drift
- * apart.
+ * Read once at module scope rather than per render: this is a phone and
+ * the grid is laid out in columns of a fixed width, so a rotation would
+ * need the whole screen rebuilt anyway.
  */
-const MODE_PAGES: { mode: FilmsMode; route: '/(tabs)/watchlist' | '/(tabs)/watched' }[] = [
-  { mode: 'watchlist', route: '/(tabs)/watchlist' },
-  { mode: 'watched', route: '/(tabs)/watched' },
-];
+const SCREEN_W = Dimensions.get('window').width;
+
+/**
+ * How far a drag has to travel before it counts as a change of half
+ * rather than a wobble, and how fast a flick has to be to count without
+ * travelling that far.
+ */
+const SWIPE_DISTANCE = SCREEN_W * 0.28;
+const SWIPE_VELOCITY = 0.35;
+
+/**
+ * How committed a horizontal drag has to be before this takes it off
+ * the grid's vertical scrolling.
+ *
+ * The grids scroll up and down inside this, so claiming a gesture too
+ * eagerly would make the lists feel sticky. 14px of travel AND clearly
+ * more sideways than up: both, because either alone catches the first
+ * few pixels of an ordinary scroll.
+ */
+const H_INTENT_PX = 14;
 
 /** Above this much scroll the bar may hide; below it, never. */
 const BAR_HIDE_AFTER = 80;
 
-/**
- * One half of the locker: the watchlist, or what you have watched.
- *
- * Exported and taking its half as a PROP, because the two halves are now
- * two ROUTES — `(tabs)/watchlist` and `(tabs)/watched` — rather than two
- * states of one screen or two pages of a pager inside it.
- *
- * That is what makes the swipe work. A pager inside the tab pager could
- * never hand a gesture back: two pagers of the same orientation cannot
- * share one, so the inner either took every horizontal drag or none, and
- * no boolean can say "left goes between my lists, right goes to the next
- * tab". As a sixth page of the SAME pager there is nothing to hand over
- * — Home, Watchlist, Watched, Feed, Inbox, Profile are one row and the
- * swipe runs straight along it.
- *
- * Each route keeps its own filters, sort and search, which is what
- * switchMode used to do by hand when it cleared them: the two lists
- * rarely share a director or a streaming service, and carrying a filter
- * across lands on an empty grid that looks like the switch did nothing.
- */
-export function LockerScreen({ mode }: { mode: FilmsMode }) {
+export default function WatchlistScreen() {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
@@ -178,22 +178,160 @@ export function LockerScreen({ mode }: { mode: FilmsMode }) {
 
   const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
-
+  const [mode, setMode] = useState<FilmsMode>('watchlist');
   /**
    * Page order, left to right. The index into this IS the pager's page
    * index, and the folder tabs are drawn from it too, so the tabs and the
    * pages cannot end up in a different order from one another.
    */
+  /**
+   * How far the two-wide row of grids is slid, in pixels.
+   *
+   * 0 shows the watchlist, -SCREEN_W shows what has been watched. Only
+   * the row moves: the search bar, the folder tabs and the filter row
+   * sit above it and never travel, which is the whole point of doing
+   * this by hand instead of making the halves pages of the tab pager.
+   */
+  const slide = useRef(new Animated.Value(0)).current;
+  /** Where the row was when the current drag started. */
+  const slideFrom = useRef(0);
+  /** Read inside the responder, which closes over its first render. */
+  const modeRef = useRef<FilmsMode>('watchlist');
+  // switchMode sets this synchronously, for a responder reading it
+  // between the call and the re-render. This keeps it honest against
+  // the state itself, so the two cannot drift.
+  modeRef.current = mode;
   // Cleared on switching: the two lists rarely share a director or a
   // streaming service, so carrying a filter across usually lands on an
   // empty grid that looks like the switch did nothing.
   const [filters, setFilters] = useState<FilterState>({});
-  // Seeded from this route's half: most recently added for a queue,
-  // most recently watched for a history. These used to be reset by hand
-  // on every toggle; separate routes mean separate state, so each starts
-  // where it belongs and stays there.
-  const [sort, setSort] = useState<SortState>(defaultSortFor(mode === 'watched'));
+  const [sort, setSort] = useState<SortState>(defaultSortFor(false));
+  const switchMode = useCallback((next: FilmsMode) => {
+    setMode(next);
+    modeRef.current = next;
+    setFilters({});
+    // The sort goes back to the one that half rests in — most recently
+    // added for a queue, most recently watched for a history. Carrying the
+    // other half's across would sort by a value every film here is missing.
+    setSort(defaultSortFor(next === 'watched'));
+    Animated.timing(slide, {
+      toValue: next === 'watched' ? -SCREEN_W : 0,
+      duration: 220,
+      // The row is moved by transform alone, so this runs on the UI
+      // thread and keeps up with a finger that has just let go.
+      useNativeDriver: true,
+    }).start();
+  }, [slide]);
 
+  /**
+   * The responder below is built once and never rebuilt, so it closes
+   * over the first render. These two carry the current functions across
+   * that boundary — a stale switchMode would set the mode from whatever
+   * the filters were when the screen mounted.
+   */
+  const switchModeRef = useRef(switchMode);
+  switchModeRef.current = switchMode;
+
+  /** Leave the locker for a neighbouring tab. */
+  const leave = useCallback(
+    (tab: 'index' | 'feed') => {
+      // Back where it was first: this screen is not unmounted when a
+      // tab changes, so a row left mid-drag would still be mid-drag the
+      // next time the locker is opened.
+      Animated.spring(slide, {
+        toValue: slideFrom.current,
+        useNativeDriver: true,
+        bounciness: 0,
+        speed: 18,
+      }).start();
+      router.navigate(tab === 'index' ? '/(tabs)' : '/(tabs)/feed');
+    },
+    [router, slide]
+  );
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+
+  /**
+   * The drag that moves between the two halves.
+   *
+   * Written by hand rather than handed to a pager, after two attempts
+   * that could not work. A pager inside this screen cannot share a
+   * horizontal gesture with the tab pager outside it — on Android the
+   * outer ViewPager2 intercepts first, so the inner one takes every
+   * drag or none, and a single swipeEnabled flag cannot say "left
+   * belongs to me, right belongs to you". Making Watched a page of the
+   * OUTER pager answered that and broke the look instead: a pager moves
+   * whole pages, so the search box and the folder tabs slid away with
+   * the grid.
+   *
+   * A responder can decide by direction, which is the thing neither
+   * could do. Inward — towards the half you are not on — it takes the
+   * drag and moves the row. Outward, at either end, it lets go and
+   * changes tab on release, because the outer pager is switched off for
+   * this screen and nothing else would.
+   *
+   * `gestureState.dx` throughout, never locationX: that is re-resolved
+   * against whatever view is under the finger on every move, so it
+   * jumps the moment a drag crosses from one poster to the next. dx is
+   * computed from pageX and is the only honest number here.
+   */
+  const pan = useRef(
+    PanResponder.create({
+      /**
+       * Capture, and only on move.
+       *
+       * Capture because the thing being dragged over is a FlatList,
+       * and a ScrollView claims the responder for itself as soon as it
+       * starts scrolling — asked in the ordinary bubbling phase, this
+       * would never be asked at all. Capture gets first refusal.
+       *
+       * Only on move, and only on a drag that is clearly sideways,
+       * because first refusal is a responsibility: say yes too eagerly
+       * and the grid stops scrolling up and down. 14px of travel AND
+       * more than 1.6× as far across as up — both, since either alone
+       * matches the opening pixels of an ordinary scroll.
+       *
+       * There is deliberately no Grant capture: a tap must reach the
+       * poster underneath it.
+       */
+      onMoveShouldSetPanResponderCapture: (_e, g) =>
+        Math.abs(g.dx) > H_INTENT_PX && Math.abs(g.dx) > Math.abs(g.dy) * 1.6,
+      onPanResponderGrant: () => {
+        slideFrom.current = modeRef.current === 'watched' ? -SCREEN_W : 0;
+      },
+      onPanResponderMove: (_e, g) => {
+        // Clamped at both ends, so the row never shows empty space
+        // beside itself. A drag that pulls outward is held at the edge
+        // and judged on release instead.
+        const next = Math.min(0, Math.max(-SCREEN_W, slideFrom.current + g.dx));
+        slide.setValue(next);
+      },
+      onPanResponderRelease: (_e, g) => {
+        const committed =
+          Math.abs(g.dx) > SWIPE_DISTANCE || Math.abs(g.vx) > SWIPE_VELOCITY;
+        const left = g.dx < 0;
+        const onWatchlist = modeRef.current === 'watchlist';
+
+        if (committed && left && onWatchlist) { switchModeRef.current('watched'); return; }
+        if (committed && !left && !onWatchlist) { switchModeRef.current('watchlist'); return; }
+
+        // Ran off the end of the row. The tab pager is switched off on
+        // this screen, so without this the locker would be a place you
+        // could swipe around inside and not out of — which is exactly
+        // what the last build got wrong.
+        if (committed && !left && onWatchlist) { leaveRef.current('index'); return; }
+        if (committed && left && !onWatchlist) { leaveRef.current('feed'); return; }
+
+        // Not committed: back where it was.
+        Animated.spring(slide, {
+          toValue: slideFrom.current,
+          useNativeDriver: true,
+          bounciness: 0,
+          speed: 18,
+        }).start();
+      },
+    })
+  ).current;
   /**
    * The filter and sort row slides away as you scroll down and comes back
    * the moment you scroll up — the pattern a browser's address bar uses,
@@ -511,6 +649,101 @@ export function LockerScreen({ mode }: { mode: FilmsMode }) {
 
   // ── Render ────────────────────────────────────────────────────────────────────
 
+  /**
+   * One half of the locker, drawn as a page.
+   *
+   * A function rather than a component: a component declared in a render
+   * body is a new function on every render, so React unmounts and
+   * remounts its whole subtree — which here would drop the grid's scroll
+   * position on every keystroke in the search box.
+   *
+   * `m` is the page being drawn, which during a swipe is NOT `mode`: the
+   * page coming in is rendered before it becomes current. So everything
+   * in here asks about `m`, and only the things that belong to the
+   * screen rather than the page — the refresh spinner, the scroll
+   * handler that collapses the search bar — still ask about `mode`.
+   */
+  const lockerPage = (m: FilmsMode) => (
+    <View style={styles.gridArea}>
+          <FlatList<Movie>
+            key={`locker-grid-${m}`}
+            data={filteredFor(m)}
+            keyExtractor={(item) => String(item.id)}
+            renderItem={renderWatchlistMovie}
+            numColumns={3}
+            columnWrapperStyle={styles.columnWrapper}
+            contentContainerStyle={[
+              styles.contentContainer,
+              { paddingBottom: tabBarSpace(insets.bottom) },
+            ]}
+            style={styles.listClip}
+            onScroll={m === mode ? onScroll : undefined}
+            scrollEventThrottle={16}
+            ListEmptyComponent={
+              // An empty list and a list that failed to arrive are the same
+              // `undefined` from in here, so the error has to be asked about
+              // first — otherwise a dead connection reads as "you own no
+              // films", which is alarming and wrong.
+              isError ? (
+                <LoadError
+                  title={m === 'watched' ? 'Could not load your films' : 'Could not load your watchlist'}
+                  error={error}
+                  onRetry={refetch}
+                  retrying={isRefetching}
+                />
+              ) : (
+              <View style={styles.emptyState}>
+                <Ionicons
+                  name={m === 'watched' ? 'checkmark-circle-outline' : 'bookmark-outline'}
+                  size={48}
+                  color={colors.iconFaint}
+                />
+                <Text style={styles.emptyTitle}>
+                  {Object.keys(filters).length > 0
+                    ? 'No films match your filters'
+                    : m === 'watched'
+                      ? 'Nothing watched yet'
+                      : 'Your Watchlist is empty'}
+                </Text>
+                <Text style={styles.emptySubtitle}>
+                  {Object.keys(filters).length > 0
+                    ? 'Try clearing your filters'
+                    : m === 'watched'
+                      ? 'Open a film from your Watchlist and mark it watched to see it here'
+                      : 'Search, paste a social link, or ask above for a recommendation'}
+                </Text>
+                {/* Only on a genuinely empty watchlist. Under a filter the
+                    films exist and are merely hidden, and in watched mode
+                    an import would not help: what you have seen is not
+                    something another app holds a list of. */}
+                {Object.keys(filters).length === 0 && m !== 'watched' ? (
+                  <TouchableOpacity
+                    style={styles.emptyCta}
+                    onPress={() => router.push('/import-watchlist')}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="download-outline" size={18} color={colors.primary} />
+                    <Text style={styles.emptyCtaText}>Bring a list in</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              )
+            }
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={isRefetching && m === mode}
+                onRefresh={refetch}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+              />
+            }
+          />
+      <GridTopCaps />
+    </View>
+  );
+
   return (
     <View style={styles.root}>
       {/*
@@ -527,21 +760,16 @@ export function LockerScreen({ mode }: { mode: FilmsMode }) {
           rather than two places.
         */}
         <View style={styles.folderRow}>
-          {MODE_PAGES.map(({ mode: m, route }) => {
+          {MODE_PAGES.map((m) => {
             const active = mode === m;
             return (
               <TouchableOpacity
                 key={m}
                 style={[styles.folderTab, active && styles.folderTabActive]}
-                // The pager, not the state. onPageSelected is what sets
-                // the mode, so a tap and a swipe take the same path and
-                // the page always matches the tab that looks selected.
-                // navigate, not push: these are two tabs of one pager,
-                // and pushing would stack a second copy of the locker on
-                // top of the first. The tab navigator's own animation is
-                // off, so this lands rather than slides — the same as
-                // pressing a button on the bottom bar.
-                onPress={() => { if (!active) router.navigate(route); }}
+                // The same call a committed drag makes, so a tap and a
+                // swipe cannot leave the row and the tabs disagreeing
+                // about which half is open.
+                onPress={() => { if (mode !== m) switchMode(m); }}
                 activeOpacity={0.8}
               >
                 <Ionicons
@@ -795,93 +1023,32 @@ export function LockerScreen({ mode }: { mode: FilmsMode }) {
             </View>
           )
         ) : (
-        /* THE LOCKER — this route's half of it.
+        /* THE LOCKER — two halves, side by side, and only this moves.
         
-           One grid, not a pager. The two halves are two ROUTES in the
-           tab navigator now, so the swipe between them is the same
-           gesture that moves between tabs, and it carries straight on
-           past them to Feed. A pager in here could not do that: two
-           pagers of the same orientation cannot share a gesture, so the
-           inner one took every horizontal drag and there was no way out
-           of this tab by swiping at all. */
-      <View style={styles.gridArea}>
-            <FlatList<Movie>
-              key="locker-grid"
-              data={filteredMovies}
-              keyExtractor={(item) => String(item.id)}
-              renderItem={renderWatchlistMovie}
-              numColumns={3}
-              columnWrapperStyle={styles.columnWrapper}
-              contentContainerStyle={[
-                styles.contentContainer,
-                { paddingBottom: tabBarSpace(insets.bottom) },
-              ]}
-              style={styles.listClip}
-              onScroll={onScroll}
-              scrollEventThrottle={16}
-              ListEmptyComponent={
-                // An empty list and a list that failed to arrive are the same
-                // `undefined` from in here, so the error has to be asked about
-                // first — otherwise a dead connection reads as "you own no
-                // films", which is alarming and wrong.
-                isError ? (
-                  <LoadError
-                    title={mode === 'watched' ? 'Could not load your films' : 'Could not load your watchlist'}
-                    error={error}
-                    onRetry={refetch}
-                    retrying={isRefetching}
-                  />
-                ) : (
-                <View style={styles.emptyState}>
-                  <Ionicons
-                    name={mode === 'watched' ? 'checkmark-circle-outline' : 'bookmark-outline'}
-                    size={48}
-                    color={colors.iconFaint}
-                  />
-                  <Text style={styles.emptyTitle}>
-                    {Object.keys(filters).length > 0
-                      ? 'No films match your filters'
-                      : mode === 'watched'
-                        ? 'Nothing watched yet'
-                        : 'Your Watchlist is empty'}
-                  </Text>
-                  <Text style={styles.emptySubtitle}>
-                    {Object.keys(filters).length > 0
-                      ? 'Try clearing your filters'
-                      : mode === 'watched'
-                        ? 'Open a film from your Watchlist and mark it watched to see it here'
-                        : 'Search, paste a social link, or ask above for a recommendation'}
-                  </Text>
-                  {/* Only on a genuinely empty watchlist. Under a filter the
-                      films exist and are merely hidden, and in watched mode
-                      an import would not help: what you have seen is not
-                      something another app holds a list of. */}
-                  {Object.keys(filters).length === 0 && mode !== 'watched' ? (
-                    <TouchableOpacity
-                      style={styles.emptyCta}
-                      onPress={() => router.push('/import-watchlist')}
-                      activeOpacity={0.85}
-                    >
-                      <Ionicons name="download-outline" size={18} color={colors.primary} />
-                      <Text style={styles.emptyCtaText}>Bring a list in</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-                )
-              }
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              refreshControl={
-                <RefreshControl
-                  refreshing={isRefetching}
-                  onRefresh={refetch}
-                  tintColor={colors.primary}
-                  colors={[colors.primary]}
-                />
-              }
-            />
-        <GridTopCaps />
-      </View>
+           A row two screens wide holding both grids, slid by transform.
+           Everything above it — the search box, the folder tabs, the
+           filter row — is outside this view and therefore stands still
+           while the halves change, which a pager could not manage
+           because a pager moves whole pages.
+        
+           pointerEvents on the off-screen half is left alone on purpose:
+           it is a screen away and cannot be touched, and disabling it
+           would cost its FlatList its scroll position. */
+        <View style={styles.gridArea}>
+          <Animated.View
+            style={[
+              styles.lockerRow,
+              { transform: [{ translateX: slide }] },
+            ]}
+            {...pan.panHandlers}
+          >
+            {MODE_PAGES.map((m) => (
+              <View key={m} style={styles.lockerHalf}>
+                {lockerPage(m)}
+              </View>
+            ))}
+          </Animated.View>
+        </View>
         )
       )}
 
@@ -1035,6 +1202,10 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   listClip: { overflow: 'hidden' },
   /** Holds the list and the rounded caps drawn on top of it. */
   gridArea: { flex: 1 },
+  /* Two screens wide, laid out in a row: the halves sit side by side and
+     the whole thing is slid by transform. */
+  lockerRow: { flex: 1, flexDirection: 'row', width: SCREEN_W * 2 },
+  lockerHalf: { width: SCREEN_W },
   columnWrapper: { gap: COLUMN_GAP, marginBottom: COLUMN_GAP },
   skeletonGrid: {
     flexDirection: 'row',
@@ -1077,13 +1248,3 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   },
 });
 
-/**
- * The watchlist route.
- *
- * A wrapper, because expo-router needs one default export per route file
- * and the body above now serves both halves. `(tabs)/watched.tsx` is its
- * twin.
- */
-export default function WatchlistRoute() {
-  return <LockerScreen mode="watchlist" />;
-}

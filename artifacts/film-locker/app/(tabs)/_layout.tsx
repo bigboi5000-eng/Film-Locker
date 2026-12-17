@@ -207,33 +207,33 @@ export default function TabLayout() {
     >
       <SwipeTabs.Screen name="index" options={{ title: 'Home' }} />
       {/*
-        Holds both halves of the locker behind a toggle, so "Watchlist" is
-        strictly narrower than what is in here — the watched films are in
-        it too. Called that anyway: the watchlist is what people open it
-        for, and "Films" was vague enough to mean any of the other four.
-
+        Holds both halves of the locker, so "Watchlist" is strictly
+        narrower than what is in here — the watched films are in it too.
+        Called that anyway: the watchlist is what people open it for.
         The route cannot move regardless: the share handler and the film
         modal both navigate to it by path.
-      */}
-      <SwipeTabs.Screen name="watchlist" options={{ title: 'Watchlist' }} />
-      {/*
-        The other half of the locker, as a page rather than a tab.
+
+        The locker's two halves live on this ONE screen, and the swipe
+        between them is its own gesture rather than this pager's.
         
-        It has no button on the bar — five is already a lot, and Watched
-        is half of the locker rather than a sixth place to be. The bar
-        shows Watchlist as selected while you are here, and the folder
-        tabs at the top of the screen are how you move between the two
-        by tapping.
+        Three attempts got here. A pager inside the screen could not
+        share a horizontal gesture with this one — Android's outer
+        ViewPager2 intercepts first — so it took every drag or none.
+        Making Watched a sixth page fixed the swipe and broke the look:
+        a pager moves whole pages, so the search bar and the folder tabs
+        travelled with the grid every time.
         
-        A page of THIS pager, deliberately, after two attempts at a
-        pager inside the Watchlist screen. Two pagers of the same
-        orientation cannot share a horizontal gesture: the inner one
-        took every drag and there was no swiping out of the tab, and no
-        boolean can say "left goes between my lists, right goes to the
-        next tab". In one row there is nothing to hand over — a swipe
-        runs Home → Watchlist → Watched → Feed and keeps going.
+        A gesture can do what neither could, because it can decide by
+        DIRECTION: inside the screen a drag towards the other half moves
+        only the grid, and a drag away from it is left alone. This pager
+        must therefore keep its hands off the screen entirely, which is
+        what swipeEnabled: false does; the screen itself moves to the
+        next tab when a drag runs off its end.
       */}
-      <SwipeTabs.Screen name="watched" options={{ title: 'Watched' }} />
+      <SwipeTabs.Screen
+        name="watchlist"
+        options={{ title: 'Watchlist', swipeEnabled: false }}
+      />
       <SwipeTabs.Screen name="feed" options={{ title: 'Feed' }} />
       {/*
         Named Inbox, routed as "notifications".
