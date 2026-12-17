@@ -54,6 +54,26 @@ This is what makes a server change safe to ship ahead of an app build.
   chasing it, and do not read it as your change breaking the build.
 - `pnpm-workspace.yaml` sets `minimumReleaseAge: 1440`, so a package
   published in the last 24h will not install.
+- **`autoInstallPeers: false`, so "unmet peer" in pnpm's output is a
+  real warning, not noise.** The peer is NOT installed; the package runs
+  against whatever version is already there. React Navigation is the
+  trap, because expo-router pins `@react-navigation/native` and anything
+  added later resolves against that pin however new it is.
+  `@react-navigation/material-top-tabs@7.8.3` wants `^7.5.3`, got
+  7.1.19, and called `render()` off `useNavigationBuilder` — which that
+  core does not return. Typecheck passed, the bundle built, and the app
+  threw `undefined is not a function` inside the navigator at launch.
+  Match the version to the pin instead: 7.4.0 asks for exactly `^7.1.19`.
+- **`npm view <pkg>@latest` is the wrong way to choose a version here.**
+  It gives whatever targets the newest SDK. Use `npx expo install
+  --check` after adding anything native — it names the versions this SDK
+  expects, and it caught `react-native-pager-view@10.0.3` (wants 6.9.1)
+  and `expo-blur@58.0.6` (wants ~15.0.8) outright.
+- **Run `npx expo export --platform android` before a build when native
+  deps change.** It is the phase EAS calls "Bundle JavaScript", takes
+  about two minutes, and fails on resolution errors that typecheck
+  cannot see — tsc resolves through pnpm's store differently from Metro.
+  A build is twenty to forty.
 
 ## Testing
 
