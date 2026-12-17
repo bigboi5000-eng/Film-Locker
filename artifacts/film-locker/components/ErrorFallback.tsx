@@ -79,6 +79,28 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
           Please reload the app to continue.
         </Text>
 
+        {/* The reason, in a RELEASE build too.
+        
+            Everything below that says what actually happened was behind
+            __DEV__, which is false in every build a tester ever holds —
+            so this screen reached somebody with a crash on their phone
+            and told them, and us, nothing. The whole diagnosis then
+            needs a cable and a logcat, which is not always available.
+        
+            The message alone, not the stack: it is the line that names
+            the fault, it fits on a phone, and it is what a screenshot
+            can carry back. Selectable so it can also be copied. */}
+        {error?.message ? (
+          <View style={[styles.reason, { borderColor: colors.border }]}>
+            <Text
+              selectable
+              style={[styles.reasonText, { color: colors.mutedForeground }]}
+            >
+              {error.message}
+            </Text>
+          </View>
+        ) : null}
+
         <Pressable
           onPress={handleRestart}
           style={({ pressed }) => [
@@ -197,6 +219,17 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     textAlign: 'center',
     lineHeight: 24,
   },
+  /* Quiet, and below the button, so it reads as a note for whoever is
+     helping rather than as part of the apology. */
+  reason: {
+    marginTop: 20,
+    maxWidth: 340,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  reasonText: { fontSize: 12, lineHeight: 17, textAlign: 'center' },
   topButton: {
     position: 'absolute',
     right: 16,
