@@ -19,7 +19,6 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   useSharedValue,
   useAnimatedStyle,
-  withSpring,
   withTiming,
   runOnJS,
 } from 'react-native-reanimated';
@@ -241,21 +240,6 @@ export default function WatchlistScreen() {
     slide.value = withTiming(next === 'watched' ? -SCREEN_W : 0, { duration: 220 });
   }, [slide]);
 
-  /** Leave the locker for a neighbouring tab. */
-  const leave = useCallback(
-    (tab: 'index' | 'feed') => {
-      // Put the row back first: this screen is not unmounted when a tab
-      // changes, so one left mid-drag would still be mid-drag the next
-      // time the locker is opened.
-      slide.value = withSpring(mode === 'watched' ? -SCREEN_W : 0, {
-        damping: 20,
-        stiffness: 200,
-      });
-      router.navigate(tab === 'index' ? '/(tabs)' : '/(tabs)/feed');
-    },
-    [router, slide, mode]
-  );
-
   /**
    * The drag that moves between the two halves.
    *
@@ -268,22 +252,33 @@ export default function WatchlistScreen() {
    * arbitrates down in the native layer, where the argument actually
    * happens, which is the reason it exists.
    *
-   * Two thresholds, doing different jobs:
-   *   • activeOffsetX — take the gesture once it has gone far enough
-   *     sideways to be meant.
-   *   • failOffsetY — and stop considering it at all once it has gone
-   *     far enough DOWN. Without this, a scroll that drifts sideways
-   *     would eventually cross the first threshold and snatch the list
-   *     away halfway through a flick.
+   * It arms on ONE SIDE only — whichever way the other half lies.
    *
-   * Rebuilt when `mode` changes, deliberately: the handlers are
-   * worklets and capture it by value, so a stale one would slide the
-   * row from the wrong end.
+   * That is the whole trick, and it is what no pager arrangement and no
+   * boolean could manage. On the watchlist the other half is to the
+   * left, so the threshold is one-sided and a rightward drag never
+   * activates this at all: it falls straight through to the tab pager,
+   * which slides to Home under your finger exactly as it does on every
+   * other tab. On the watched half it is the mirror image.
+   *
+   * This replaces calling navigate() when a drag ran off the end, which
+   * worked but jumped — every other tab change follows your finger, and
+   * that one did not.
+   *
+   * failOffsetY does the other job: stop considering the gesture at all
+   * once it has gone far enough DOWN. Without it a scroll that drifts
+   * sideways eventually crosses the threshold above and snatches the
+   * list away halfway through a flick.
+   *
+   * Rebuilt when `mode` changes, necessarily: the side it arms on comes
+   * from it, and the handlers are worklets that capture it by value.
    */
   const pan = useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetX([-H_INTENT_PX, H_INTENT_PX])
+        .activeOffsetX(
+          mode === 'watched' ? H_INTENT_PX : -H_INTENT_PX
+        )
         .failOffsetY([-V_GIVE_UP_PX, V_GIVE_UP_PX])
         .onUpdate((e) => {
           'worklet';
@@ -295,38 +290,28 @@ export default function WatchlistScreen() {
         })
         .onEnd((e) => {
           'worklet';
+          // Only an inward drag can reach here — the gesture does not
+          // arm on the other side — so this is "did it go far enough",
+          // not "which way did it go".
           const committed =
             Math.abs(e.translationX) > SWIPE_DISTANCE ||
             Math.abs(e.velocityX) > SWIPE_VELOCITY_PX_S;
-          const left = e.translationX < 0;
           const onWatchlist = mode !== 'watched';
 
-          if (committed && left && onWatchlist) {
-            runOnJS(switchMode)('watched');
+          if (committed) {
+            runOnJS(switchMode)(onWatchlist ? 'watched' : 'watchlist');
             return;
           }
-          if (committed && !left && !onWatchlist) {
-            runOnJS(switchMode)('watchlist');
-            return;
-          }
-          // Ran off the end of the row. This screen has the tab pager's
-          // own swipe switched off, so without these the locker would
-          // be somewhere you can swipe around inside and not out of.
-          if (committed && !left && onWatchlist) {
-            runOnJS(leave)('index');
-            return;
-          }
-          if (committed && left && !onWatchlist) {
-            runOnJS(leave)('feed');
-            return;
-          }
-
-          slide.value = withSpring(onWatchlist ? 0 : -SCREEN_W, {
-            damping: 20,
-            stiffness: 200,
+          // Timing, not spring. A spring's tail keeps the whole row
+          // redrawing for long after it has visibly arrived, which on
+          // this much surface reads as the animation dragging its
+          // feet. A short curve lands and stops, which is what a pager
+          // does.
+          slide.value = withTiming(onWatchlist ? 0 : -SCREEN_W, {
+            duration: 180,
           });
         }),
-    [mode, slide, switchMode, leave]
+    [mode, slide, switchMode]
   );
   /**
    * The filter and sort row slides away as you scroll down and comes back
@@ -1032,7 +1017,19 @@ export default function WatchlistScreen() {
            would cost its FlatList its scroll position. */
         <View style={styles.gridArea}>
           <GestureDetector gesture={pan}>
-            <Reanimated.View style={[styles.lockerRow, rowStyle]}>
+            {/*
+              renderToHardwareTextureAndroid, because this row is two
+              screens wide and holds two full grids of poster images.
+              Moved by transform alone, it can be drawn once into a GPU
+              texture and then slid as a bitmap, instead of Android
+              re-rasterising forty-odd images every frame — which is
+              what made the slide stutter.
+            */}
+            <Reanimated.View
+              style={[styles.lockerRow, rowStyle]}
+              renderToHardwareTextureAndroid
+              shouldRasterizeIOS
+            >
               {MODE_PAGES.map((m) => (
                 <View key={m} style={styles.lockerHalf}>
                   {lockerPage(m)}

@@ -224,16 +224,18 @@ export default function TabLayout() {
         travelled with the grid every time.
         
         A gesture can do what neither could, because it can decide by
-        DIRECTION: inside the screen a drag towards the other half moves
-        only the grid, and a drag away from it is left alone. This pager
-        must therefore keep its hands off the screen entirely, which is
-        what swipeEnabled: false does; the screen itself moves to the
-        next tab when a drag runs off its end.
+        DIRECTION. The screen's own gesture arms itself on ONE side only
+        — whichever way its other half lies — so a drag towards that
+        half moves just the grid, and a drag away from it never
+        activates at all and falls through to this pager.
+
+        So swipeEnabled stays ON here. It was briefly off, with the
+        screen calling navigate() when a drag ran off its end, and that
+        worked but did not look it: every other tab change follows your
+        finger and that one jumped. Letting the pager have the drag it
+        was always going to handle best is both simpler and smoother.
       */}
-      <SwipeTabs.Screen
-        name="watchlist"
-        options={{ title: 'Watchlist', swipeEnabled: false }}
-      />
+      <SwipeTabs.Screen name="watchlist" options={{ title: 'Watchlist' }} />
       <SwipeTabs.Screen name="feed" options={{ title: 'Feed' }} />
       {/*
         Named Inbox, routed as "notifications".
