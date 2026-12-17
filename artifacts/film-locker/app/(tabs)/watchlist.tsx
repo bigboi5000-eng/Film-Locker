@@ -13,9 +13,16 @@ import {
   RefreshControl,
   Animated,
   Dimensions,
-  PanResponder,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withTiming,
+  runOnJS,
+} from 'react-native-reanimated';
 import { useToast } from '@/components/ToastProvider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
@@ -131,7 +138,14 @@ const SCREEN_W = Dimensions.get('window').width;
  * travelling that far.
  */
 const SWIPE_DISTANCE = SCREEN_W * 0.28;
-const SWIPE_VELOCITY = 0.35;
+/**
+ * Pixels per SECOND, which is what gesture-handler reports.
+ *
+ * Spelled out because PanResponder, which this replaced, reports px per
+ * MILLISECOND — the same number there would be a thousand times too
+ * strict, and the only symptom would be flicks quietly not counting.
+ */
+const SWIPE_VELOCITY_PX_S = 350;
 
 /**
  * How committed a horizontal drag has to be before this takes it off
@@ -143,6 +157,18 @@ const SWIPE_VELOCITY = 0.35;
  * few pixels of an ordinary scroll.
  */
 const H_INTENT_PX = 14;
+
+/**
+ * Vertical travel that makes this give up and leave the drag to the
+ * grid.
+ *
+ * Paired with H_INTENT_PX rather than replacing it: activeOffsetX says
+ * when to take a gesture, failOffsetY says when to stop considering it
+ * at all. Without the second, a scroll that drifts a little sideways
+ * would eventually cross 14px across and snatch the list away halfway
+ * down a flick.
+ */
+const V_GIVE_UP_PX = 12;
 
 /** Above this much scroll the bar may hide; below it, never. */
 const BAR_HIDE_AFTER = 80;
@@ -190,17 +216,16 @@ export default function WatchlistScreen() {
    * 0 shows the watchlist, -SCREEN_W shows what has been watched. Only
    * the row moves: the search bar, the folder tabs and the filter row
    * sit above it and never travel, which is the whole point of doing
-   * this by hand instead of making the halves pages of the tab pager.
+   * this by hand rather than making the halves pages of a pager.
+   *
+   * A reanimated shared value, so the drag is tracked on the UI thread
+   * — the row carries two full grids of posters and following a finger
+   * across the bridge would show.
    */
-  const slide = useRef(new Animated.Value(0)).current;
-  /** Where the row was when the current drag started. */
-  const slideFrom = useRef(0);
-  /** Read inside the responder, which closes over its first render. */
-  const modeRef = useRef<FilmsMode>('watchlist');
-  // switchMode sets this synchronously, for a responder reading it
-  // between the call and the re-render. This keeps it honest against
-  // the state itself, so the two cannot drift.
-  modeRef.current = mode;
+  const slide = useSharedValue(0);
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: slide.value }],
+  }));
   // Cleared on switching: the two lists rarely share a director or a
   // streaming service, so carrying a filter across usually lands on an
   // empty grid that looks like the switch did nothing.
@@ -208,130 +233,101 @@ export default function WatchlistScreen() {
   const [sort, setSort] = useState<SortState>(defaultSortFor(false));
   const switchMode = useCallback((next: FilmsMode) => {
     setMode(next);
-    modeRef.current = next;
     setFilters({});
     // The sort goes back to the one that half rests in — most recently
     // added for a queue, most recently watched for a history. Carrying the
     // other half's across would sort by a value every film here is missing.
     setSort(defaultSortFor(next === 'watched'));
-    Animated.timing(slide, {
-      toValue: next === 'watched' ? -SCREEN_W : 0,
-      duration: 220,
-      // The row is moved by transform alone, so this runs on the UI
-      // thread and keeps up with a finger that has just let go.
-      useNativeDriver: true,
-    }).start();
+    slide.value = withTiming(next === 'watched' ? -SCREEN_W : 0, { duration: 220 });
   }, [slide]);
-
-  /**
-   * The responder below is built once and never rebuilt, so it closes
-   * over the first render. These two carry the current functions across
-   * that boundary — a stale switchMode would set the mode from whatever
-   * the filters were when the screen mounted.
-   */
-  const switchModeRef = useRef(switchMode);
-  switchModeRef.current = switchMode;
 
   /** Leave the locker for a neighbouring tab. */
   const leave = useCallback(
     (tab: 'index' | 'feed') => {
-      // Back where it was first: this screen is not unmounted when a
-      // tab changes, so a row left mid-drag would still be mid-drag the
-      // next time the locker is opened.
-      Animated.spring(slide, {
-        toValue: slideFrom.current,
-        useNativeDriver: true,
-        bounciness: 0,
-        speed: 18,
-      }).start();
+      // Put the row back first: this screen is not unmounted when a tab
+      // changes, so one left mid-drag would still be mid-drag the next
+      // time the locker is opened.
+      slide.value = withSpring(mode === 'watched' ? -SCREEN_W : 0, {
+        damping: 20,
+        stiffness: 200,
+      });
       router.navigate(tab === 'index' ? '/(tabs)' : '/(tabs)/feed');
     },
-    [router, slide]
+    [router, slide, mode]
   );
-  const leaveRef = useRef(leave);
-  leaveRef.current = leave;
 
   /**
    * The drag that moves between the two halves.
    *
-   * Written by hand rather than handed to a pager, after two attempts
-   * that could not work. A pager inside this screen cannot share a
-   * horizontal gesture with the tab pager outside it — on Android the
-   * outer ViewPager2 intercepts first, so the inner one takes every
-   * drag or none, and a single swipeEnabled flag cannot say "left
-   * belongs to me, right belongs to you". Making Watched a page of the
-   * OUTER pager answered that and broke the look instead: a pager moves
-   * whole pages, so the search box and the folder tabs slid away with
-   * the grid.
+   * A gesture-handler Pan, NOT a PanResponder, and that is the whole
+   * difference between this working and not. The surface being dragged
+   * over is a FlatList, and on Android a FlatList scrolls NATIVELY —
+   * React Native's JS responder system, which PanResponder is built
+   * on, never gets a look in once the native scroll view has claimed
+   * the touch. Even asked on capture it simply lost. gesture-handler
+   * arbitrates down in the native layer, where the argument actually
+   * happens, which is the reason it exists.
    *
-   * A responder can decide by direction, which is the thing neither
-   * could do. Inward — towards the half you are not on — it takes the
-   * drag and moves the row. Outward, at either end, it lets go and
-   * changes tab on release, because the outer pager is switched off for
-   * this screen and nothing else would.
+   * Two thresholds, doing different jobs:
+   *   • activeOffsetX — take the gesture once it has gone far enough
+   *     sideways to be meant.
+   *   • failOffsetY — and stop considering it at all once it has gone
+   *     far enough DOWN. Without this, a scroll that drifts sideways
+   *     would eventually cross the first threshold and snatch the list
+   *     away halfway through a flick.
    *
-   * `gestureState.dx` throughout, never locationX: that is re-resolved
-   * against whatever view is under the finger on every move, so it
-   * jumps the moment a drag crosses from one poster to the next. dx is
-   * computed from pageX and is the only honest number here.
+   * Rebuilt when `mode` changes, deliberately: the handlers are
+   * worklets and capture it by value, so a stale one would slide the
+   * row from the wrong end.
    */
-  const pan = useRef(
-    PanResponder.create({
-      /**
-       * Capture, and only on move.
-       *
-       * Capture because the thing being dragged over is a FlatList,
-       * and a ScrollView claims the responder for itself as soon as it
-       * starts scrolling — asked in the ordinary bubbling phase, this
-       * would never be asked at all. Capture gets first refusal.
-       *
-       * Only on move, and only on a drag that is clearly sideways,
-       * because first refusal is a responsibility: say yes too eagerly
-       * and the grid stops scrolling up and down. 14px of travel AND
-       * more than 1.6× as far across as up — both, since either alone
-       * matches the opening pixels of an ordinary scroll.
-       *
-       * There is deliberately no Grant capture: a tap must reach the
-       * poster underneath it.
-       */
-      onMoveShouldSetPanResponderCapture: (_e, g) =>
-        Math.abs(g.dx) > H_INTENT_PX && Math.abs(g.dx) > Math.abs(g.dy) * 1.6,
-      onPanResponderGrant: () => {
-        slideFrom.current = modeRef.current === 'watched' ? -SCREEN_W : 0;
-      },
-      onPanResponderMove: (_e, g) => {
-        // Clamped at both ends, so the row never shows empty space
-        // beside itself. A drag that pulls outward is held at the edge
-        // and judged on release instead.
-        const next = Math.min(0, Math.max(-SCREEN_W, slideFrom.current + g.dx));
-        slide.setValue(next);
-      },
-      onPanResponderRelease: (_e, g) => {
-        const committed =
-          Math.abs(g.dx) > SWIPE_DISTANCE || Math.abs(g.vx) > SWIPE_VELOCITY;
-        const left = g.dx < 0;
-        const onWatchlist = modeRef.current === 'watchlist';
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-H_INTENT_PX, H_INTENT_PX])
+        .failOffsetY([-V_GIVE_UP_PX, V_GIVE_UP_PX])
+        .onUpdate((e) => {
+          'worklet';
+          const from = mode === 'watched' ? -SCREEN_W : 0;
+          // Clamped at both ends, so the row never shows empty space
+          // beside itself. A drag pulling outward is held at the edge
+          // and judged on release instead.
+          slide.value = Math.min(0, Math.max(-SCREEN_W, from + e.translationX));
+        })
+        .onEnd((e) => {
+          'worklet';
+          const committed =
+            Math.abs(e.translationX) > SWIPE_DISTANCE ||
+            Math.abs(e.velocityX) > SWIPE_VELOCITY_PX_S;
+          const left = e.translationX < 0;
+          const onWatchlist = mode !== 'watched';
 
-        if (committed && left && onWatchlist) { switchModeRef.current('watched'); return; }
-        if (committed && !left && !onWatchlist) { switchModeRef.current('watchlist'); return; }
+          if (committed && left && onWatchlist) {
+            runOnJS(switchMode)('watched');
+            return;
+          }
+          if (committed && !left && !onWatchlist) {
+            runOnJS(switchMode)('watchlist');
+            return;
+          }
+          // Ran off the end of the row. This screen has the tab pager's
+          // own swipe switched off, so without these the locker would
+          // be somewhere you can swipe around inside and not out of.
+          if (committed && !left && onWatchlist) {
+            runOnJS(leave)('index');
+            return;
+          }
+          if (committed && left && !onWatchlist) {
+            runOnJS(leave)('feed');
+            return;
+          }
 
-        // Ran off the end of the row. The tab pager is switched off on
-        // this screen, so without this the locker would be a place you
-        // could swipe around inside and not out of — which is exactly
-        // what the last build got wrong.
-        if (committed && !left && onWatchlist) { leaveRef.current('index'); return; }
-        if (committed && left && !onWatchlist) { leaveRef.current('feed'); return; }
-
-        // Not committed: back where it was.
-        Animated.spring(slide, {
-          toValue: slideFrom.current,
-          useNativeDriver: true,
-          bounciness: 0,
-          speed: 18,
-        }).start();
-      },
-    })
-  ).current;
+          slide.value = withSpring(onWatchlist ? 0 : -SCREEN_W, {
+            damping: 20,
+            stiffness: 200,
+          });
+        }),
+    [mode, slide, switchMode, leave]
+  );
   /**
    * The filter and sort row slides away as you scroll down and comes back
    * the moment you scroll up — the pattern a browser's address bar uses,
@@ -1035,19 +1031,15 @@ export default function WatchlistScreen() {
            it is a screen away and cannot be touched, and disabling it
            would cost its FlatList its scroll position. */
         <View style={styles.gridArea}>
-          <Animated.View
-            style={[
-              styles.lockerRow,
-              { transform: [{ translateX: slide }] },
-            ]}
-            {...pan.panHandlers}
-          >
-            {MODE_PAGES.map((m) => (
-              <View key={m} style={styles.lockerHalf}>
-                {lockerPage(m)}
-              </View>
-            ))}
-          </Animated.View>
+          <GestureDetector gesture={pan}>
+            <Reanimated.View style={[styles.lockerRow, rowStyle]}>
+              {MODE_PAGES.map((m) => (
+                <View key={m} style={styles.lockerHalf}>
+                  {lockerPage(m)}
+                </View>
+              ))}
+            </Reanimated.View>
+          </GestureDetector>
         </View>
         )
       )}
