@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MaterialTopTabBarProps } from '@react-navigation/material-top-tabs';
 import { useColors, useIsDark } from '@/hooks/useColors';
 import {
+  TAB_BAR_BOTTOM,
   TAB_BAR_HEIGHT,
   TAB_BAR_INSET,
   TAB_BAR_RADIUS,
@@ -59,7 +60,7 @@ export function IslandTabBar({
 
   return (
     <View
-      style={[styles.wrap, { bottom: insets.bottom + TAB_BAR_INSET }]}
+      style={[styles.wrap, { bottom: insets.bottom + TAB_BAR_BOTTOM }]}
       // The island floats over the screen, so without this the strip of
       // screen either side of it would stop taking touches.
       pointerEvents="box-none"

@@ -54,6 +54,7 @@ import {
 } from '@/components/FilmSearchTools';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
+import PagerView from 'react-native-pager-view';
 import { tabBarSpace } from '@/constants/tabBar';
 import type { Palette } from '@/constants/colors';
 
@@ -99,6 +100,20 @@ interface ModalTarget {
  */
 type FilmsMode = 'watchlist' | 'watched';
 
+/**
+ * Page order, left to right.
+ *
+ * The index into this IS the pager's page index, and the folder tabs are
+ * drawn from the same array — so the tabs and the pages cannot end up in
+ * a different order from one another, which they could while the tabs
+ * had their own hardcoded list.
+ *
+ * Watchlist first because it is the page the screen opens on, and
+ * because a swipe left from it reaching Watched and then the Feed tab
+ * matches the order the bottom bar reads in.
+ */
+const MODE_PAGES: FilmsMode[] = ['watchlist', 'watched'];
+
 /** Above this much scroll the bar may hide; below it, never. */
 const BAR_HIDE_AFTER = 80;
 
@@ -134,6 +149,12 @@ export default function WatchlistScreen() {
   const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [mode, setMode] = useState<FilmsMode>('watchlist');
+  /**
+   * Page order, left to right. The index into this IS the pager's page
+   * index, and the folder tabs are drawn from it too, so the tabs and the
+   * pages cannot end up in a different order from one another.
+   */
+  const pagerRef = useRef<PagerView>(null);
   // Cleared on switching: the two lists rarely share a director or a
   // streaming service, so carrying a filter across usually lands on an
   // empty grid that looks like the switch did nothing.
@@ -284,11 +305,23 @@ export default function WatchlistScreen() {
   );
 
   const allMovies = moviesData?.movies ?? [];
-  // The same query, split the way the toggle asks for it.
-  const watchlistMovies = useMemo(
-    () => allMovies.filter((m) => (mode === 'watched' ? m.isWatched : !m.isWatched)),
-    [allMovies, mode]
+  /**
+   * The same query, split in two — both halves, always.
+   *
+   * This used to compute only the open half, from `mode`. The two are now
+   * the two pages of a pager, and a pager builds the page either side of
+   * the one you are looking at, so the other list has to exist BEFORE it
+   * is swiped to. Computing it on the flip would mean swiping onto an
+   * empty grid that fills in a frame later.
+   */
+  const byMode = useMemo(
+    () => ({
+      watchlist: allMovies.filter((m) => !m.isWatched),
+      watched: allMovies.filter((m) => m.isWatched),
+    }),
+    [allMovies]
   );
+  const watchlistMovies = byMode[mode];
   const watchedCount = useMemo(() => allMovies.filter((m) => m.isWatched).length, [allMovies]);
   const watchlistCount = allMovies.length - watchedCount;
 
@@ -300,12 +333,13 @@ export default function WatchlistScreen() {
     [allMovies]
   );
 
-  const filteredMovies = useMemo(
+  const filteredFor = useCallback(
     // Sorted after filtering rather than before: ordering a list and then
     // removing most of it does the same work twice.
-    () => applySort(applyFilters(watchlistMovies, filters), sort),
-    [watchlistMovies, filters, sort]
+    (m: FilmsMode) => applySort(applyFilters(byMode[m], filters), sort),
+    [byMode, filters, sort]
   );
+  const filteredMovies = filteredFor(mode);
 
   const searchResults = searchData?.movies ?? [];
   /**
@@ -451,6 +485,101 @@ export default function WatchlistScreen() {
 
   // ── Render ────────────────────────────────────────────────────────────────────
 
+  /**
+   * One half of the locker, drawn as a page.
+   *
+   * A function rather than a component: a component declared in a render
+   * body is a new function on every render, so React unmounts and
+   * remounts its whole subtree — which here would drop the grid's scroll
+   * position on every keystroke in the search box.
+   *
+   * `m` is the page being drawn, which during a swipe is NOT `mode`: the
+   * page coming in is rendered before it becomes current. So everything
+   * in here asks about `m`, and only the things that belong to the
+   * screen rather than the page — the refresh spinner, the scroll
+   * handler that collapses the search bar — still ask about `mode`.
+   */
+  const lockerPage = (m: FilmsMode) => (
+    <View key={m} style={styles.gridArea}>
+          <FlatList<Movie>
+            key={`locker-grid-${m}`}
+            data={filteredFor(m)}
+            keyExtractor={(item) => String(item.id)}
+            renderItem={renderWatchlistMovie}
+            numColumns={3}
+            columnWrapperStyle={styles.columnWrapper}
+            contentContainerStyle={[
+              styles.contentContainer,
+              { paddingBottom: tabBarSpace(insets.bottom) },
+            ]}
+            style={styles.listClip}
+            onScroll={m === mode ? onScroll : undefined}
+            scrollEventThrottle={16}
+            ListEmptyComponent={
+              // An empty list and a list that failed to arrive are the same
+              // `undefined` from in here, so the error has to be asked about
+              // first — otherwise a dead connection reads as "you own no
+              // films", which is alarming and wrong.
+              isError ? (
+                <LoadError
+                  title={m === 'watched' ? 'Could not load your films' : 'Could not load your watchlist'}
+                  error={error}
+                  onRetry={refetch}
+                  retrying={isRefetching}
+                />
+              ) : (
+              <View style={styles.emptyState}>
+                <Ionicons
+                  name={m === 'watched' ? 'checkmark-circle-outline' : 'bookmark-outline'}
+                  size={48}
+                  color={colors.iconFaint}
+                />
+                <Text style={styles.emptyTitle}>
+                  {Object.keys(filters).length > 0
+                    ? 'No films match your filters'
+                    : m === 'watched'
+                      ? 'Nothing watched yet'
+                      : 'Your Watchlist is empty'}
+                </Text>
+                <Text style={styles.emptySubtitle}>
+                  {Object.keys(filters).length > 0
+                    ? 'Try clearing your filters'
+                    : m === 'watched'
+                      ? 'Open a film from your Watchlist and mark it watched to see it here'
+                      : 'Search, paste a social link, or ask above for a recommendation'}
+                </Text>
+                {/* Only on a genuinely empty watchlist. Under a filter the
+                    films exist and are merely hidden, and in watched mode
+                    an import would not help: what you have seen is not
+                    something another app holds a list of. */}
+                {Object.keys(filters).length === 0 && m !== 'watched' ? (
+                  <TouchableOpacity
+                    style={styles.emptyCta}
+                    onPress={() => router.push('/import-watchlist')}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="download-outline" size={18} color={colors.primary} />
+                    <Text style={styles.emptyCtaText}>Bring a list in</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              )
+            }
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={isRefetching && m === mode}
+                onRefresh={refetch}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+              />
+            }
+          />
+      <GridTopCaps />
+    </View>
+  );
+
   return (
     <View style={styles.root}>
       {/*
@@ -467,13 +596,22 @@ export default function WatchlistScreen() {
           rather than two places.
         */}
         <View style={styles.folderRow}>
-          {(['watchlist', 'watched'] as FilmsMode[]).map((m) => {
+          {MODE_PAGES.map((m) => {
             const active = mode === m;
             return (
               <TouchableOpacity
                 key={m}
                 style={[styles.folderTab, active && styles.folderTabActive]}
-                onPress={() => switchMode(m)}
+                // The pager, not the state. onPageSelected is what sets
+                // the mode, so a tap and a swipe take the same path and
+                // the page always matches the tab that looks selected.
+                // setPageWithoutAnimation, not setPage: a tap lands on
+                // the list rather than sliding to it, matching the
+                // bottom bar. Swiping still animates, because that is
+                // the pager following a finger and not a transition.
+                onPress={() =>
+                  pagerRef.current?.setPageWithoutAnimation(MODE_PAGES.indexOf(m))
+                }
                 activeOpacity={0.8}
               >
                 <Ionicons
@@ -727,85 +865,41 @@ export default function WatchlistScreen() {
             </View>
           )
         ) : (
-        /* WATCHLIST GRID */
-        <View style={styles.gridArea}>
-        <FlatList<Movie>
-          key="watchlist-grid"
-          data={filteredMovies}
-          keyExtractor={(item) => String(item.id)}
-          renderItem={renderWatchlistMovie}
-          numColumns={3}
-          columnWrapperStyle={styles.columnWrapper}
-          contentContainerStyle={[
-            styles.contentContainer,
-            { paddingBottom: tabBarSpace(insets.bottom) },
-          ]}
-          style={styles.listClip}
-          onScroll={onScroll}
-          scrollEventThrottle={16}
-          ListEmptyComponent={
-            // An empty list and a list that failed to arrive are the same
-            // `undefined` from in here, so the error has to be asked about
-            // first — otherwise a dead connection reads as "you own no
-            // films", which is alarming and wrong.
-            isError ? (
-              <LoadError
-                title={mode === 'watched' ? 'Could not load your films' : 'Could not load your watchlist'}
-                error={error}
-                onRetry={refetch}
-                retrying={isRefetching}
-              />
-            ) : (
-            <View style={styles.emptyState}>
-              <Ionicons
-                name={mode === 'watched' ? 'checkmark-circle-outline' : 'bookmark-outline'}
-                size={48}
-                color={colors.iconFaint}
-              />
-              <Text style={styles.emptyTitle}>
-                {Object.keys(filters).length > 0
-                  ? 'No films match your filters'
-                  : mode === 'watched'
-                    ? 'Nothing watched yet'
-                    : 'Your Watchlist is empty'}
-              </Text>
-              <Text style={styles.emptySubtitle}>
-                {Object.keys(filters).length > 0
-                  ? 'Try clearing your filters'
-                  : mode === 'watched'
-                    ? 'Open a film from your Watchlist and mark it watched to see it here'
-                    : 'Search, paste a social link, or ask above for a recommendation'}
-              </Text>
-              {/* Only on a genuinely empty watchlist. Under a filter the
-                  films exist and are merely hidden, and in watched mode
-                  an import would not help: what you have seen is not
-                  something another app holds a list of. */}
-              {Object.keys(filters).length === 0 && mode !== 'watched' ? (
-                <TouchableOpacity
-                  style={styles.emptyCta}
-                  onPress={() => router.push('/import-watchlist')}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="download-outline" size={18} color={colors.primary} />
-                  <Text style={styles.emptyCtaText}>Bring a list in</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            )
-          }
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetching}
-              onRefresh={refetch}
-              tintColor={colors.primary}
-              colors={[colors.primary]}
-            />
-          }
-        />
-        <GridTopCaps />
-        </View>
+        /* THE LOCKER — two pages, swipeable between them.
+        
+           The two halves were a toggle and are now the two pages of a
+           pager.
+        
+           This nests inside the tab pager, and two pagers of the same
+           orientation cannot share a gesture: on Android the outer
+           ViewPager2 intercepts a horizontal drag before the inner one
+           sees it. The first attempt assumed a handoff — inner takes it
+           until its end, then the outer — and there is no such thing,
+           which is why these two could not be swiped between at all.
+        
+           So the outer one yields instead, on this screen only, with
+           swipeEnabled: false in (tabs)/_layout. On the Watchlist tab a
+           swipe moves between your lists and the bar is how you leave;
+           everywhere else a swipe still changes tab.
+        
+           `initialPage` is deliberately not driven by `mode`: this is an
+           uncontrolled native view, and handing it a new initialPage
+           would not move it anyway. The folder tabs call setPage; the
+           pager reports back through onPageSelected. */
+        <PagerView
+          ref={pagerRef}
+          style={styles.gridArea}
+          initialPage={0}
+          onPageSelected={(e: { nativeEvent: { position: number } }) => {
+            const next = MODE_PAGES[e.nativeEvent.position];
+            // Guarded: setPage fires this too, so without it a tap on a
+            // folder tab would run switchMode twice — and switchMode
+            // clears the filters and resets the sort.
+            if (next && next !== mode) switchMode(next);
+          }}
+        >
+          {MODE_PAGES.map(lockerPage)}
+        </PagerView>
         )
       )}
 

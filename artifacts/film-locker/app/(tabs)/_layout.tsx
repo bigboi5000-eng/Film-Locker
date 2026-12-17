@@ -191,6 +191,18 @@ export default function TabLayout() {
         lazy: true,
         /** Nothing, rather than a spinner for the frame before it mounts. */
         lazyPlaceholder: () => null,
+        /**
+         * A tap on a tab lands on it, rather than sliding there.
+         *
+         * This flag only governs the PROGRAMMATIC move: tab-view calls
+         * setPage when it is on and setPageWithoutAnimation when it is
+         * off, and the swipe gesture is a separate flag (swipeEnabled)
+         * driving the pager's own scrolling. So dragging still follows
+         * your finger; pressing Profile from Home no longer flicks
+         * through Watchlist, Feed and Inbox on the way, which at five
+         * tabs is a long way to travel for a button press.
+         */
+        animationEnabled: false,
       }}
     >
       <SwipeTabs.Screen name="index" options={{ title: 'Home' }} />
@@ -203,7 +215,24 @@ export default function TabLayout() {
         The route cannot move regardless: the share handler and the film
         modal both navigate to it by path.
       */}
-      <SwipeTabs.Screen name="watchlist" options={{ title: 'Watchlist' }} />
+      {/*
+        The one screen whose horizontal swipe is NOT the tab bar's.
+        
+        Its two halves — watchlist and watched — are a pager of their
+        own, and two pagers of the same orientation cannot share a
+        gesture: on Android the outer ViewPager2 intercepts the drag
+        before the inner one ever sees it, which is exactly why the
+        halves could not be swiped between. Something has to yield, and
+        it is the outer one, here, on this screen only.
+        
+        So: on the Watchlist tab a horizontal swipe moves between your
+        two lists, and the bar is how you leave. Everywhere else a swipe
+        still changes tab.
+      */}
+      <SwipeTabs.Screen
+        name="watchlist"
+        options={{ title: 'Watchlist', swipeEnabled: false }}
+      />
       <SwipeTabs.Screen name="feed" options={{ title: 'Feed' }} />
       {/*
         Named Inbox, routed as "notifications".
