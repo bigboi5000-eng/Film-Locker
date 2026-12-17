@@ -52,7 +52,6 @@ import {
 import { getDeviceRegion } from '@/lib/region';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
-import { tabBarSpace } from '@/constants/tabBar';
 import type { Palette } from '@/constants/colors';
 
 const CARD_W = 120;
@@ -358,7 +357,7 @@ export default function HomeScreen() {
             colors={[colors.primary]}
           />
         }
-        contentContainerStyle={{ paddingBottom: tabBarSpace(insets.bottom) }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
       >
         {/* Header */}
         <View style={styles.header}>

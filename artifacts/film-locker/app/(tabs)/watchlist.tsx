@@ -54,7 +54,6 @@ import {
 } from '@/components/FilmSearchTools';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
-import { tabBarSpace } from '@/constants/tabBar';
 import type { Palette } from '@/constants/colors';
 
 const HORIZONTAL_PADDING = 16;
@@ -612,7 +611,7 @@ export default function WatchlistScreen() {
               </View>
             )
           }
-          contentContainerStyle={{ paddingBottom: tabBarSpace(insets.bottom) }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         />
@@ -661,7 +660,7 @@ export default function WatchlistScreen() {
               )
             )
           }
-          contentContainerStyle={{ paddingBottom: tabBarSpace(insets.bottom) }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         />
@@ -694,7 +693,7 @@ export default function WatchlistScreen() {
                 columnWrapperStyle={styles.columnWrapper}
                 contentContainerStyle={[
                   styles.contentContainer,
-                  { paddingBottom: tabBarSpace(insets.bottom) },
+                  { paddingBottom: insets.bottom + 16 },
                 ]}
                 style={styles.listClip}
                 showsVerticalScrollIndicator={false}
@@ -738,7 +737,7 @@ export default function WatchlistScreen() {
           columnWrapperStyle={styles.columnWrapper}
           contentContainerStyle={[
             styles.contentContainer,
-            { paddingBottom: tabBarSpace(insets.bottom) },
+            { paddingBottom: insets.bottom + 16 },
           ]}
           style={styles.listClip}
           onScroll={onScroll}

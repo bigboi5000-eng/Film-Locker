@@ -67,7 +67,6 @@ export default function ProfileTab() {
     <View style={styles.root}>
       <UserProfileView
         clerkId={myClerkId}
-        underTabBar
         headerRight={
           <View style={styles.headerActions}>
             <TouchableOpacity

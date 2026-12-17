@@ -1,8 +1,11 @@
 import React, { useEffect } from 'react';
-import { withLayoutContext } from 'expo-router';
-import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';
-import { useAuth, useUser } from '@clerk/expo';
-import { IslandTabBar } from '@/components/IslandTabBar';
+import { View } from 'react-native';
+import { Tabs } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '@clerk/expo';
+import { useUser } from '@clerk/expo';
+import { useColors } from '@/hooks/useColors';
 import {
   setAuthTokenGetter,
   setAuthStateDescriber,
@@ -13,43 +16,53 @@ import {
   useSyncUser,
 } from '@workspace/api-client-react';
 
-/**
- * The tabs, as a material-top-tab navigator positioned at the bottom.
- *
- * Not expo-router's `Tabs`, which wraps react-navigation's bottom-tabs —
- * and bottom-tabs cannot swipe. Swiping between tabs was the requirement;
- * material-top-tabs is built on a pager and gets it natively, and
- * `tabBarPosition="bottom"` plus a custom `tabBar` puts it where a bottom
- * bar belongs.
- *
- * What this costs, and it is worth being plain about it: the screens with
- * horizontal poster rails — Home, Watchlist, Profile — now have a
- * horizontal gesture of their own competing with the pager's. A swipe
- * that starts on a rail scrolls the rail, and one that starts anywhere
- * else changes tab, which is the behaviour the nested scrolling gives on
- * Android. A rail already at its end can feel sticky before the tab
- * change takes over.
- *
- * withLayoutContext is what keeps this a FILE-BASED layout: the routes
- * are still the files in this folder, so every existing path keeps
- * working — which matters because push notifications already in flight
- * carry "/(tabs)/notifications" and the share handler navigates to
- * "/(tabs)/watchlist".
- */
-const { Navigator } = createMaterialTopTabNavigator();
+// The badge red is the same in both themes: it has to shout, and a muted
+// one would stop doing its job on a dark tab bar.
+const BADGE_RED = '#EF4444';
 
-// Inferred rather than parameterised. The explicit generics wanted
-// ParamListBase and TabNavigationState from @react-navigation/native,
-// which this package does not depend on directly — it reaches it only
-// through expo-router, and under pnpm's strict layout a transitive
-// dependency is not on the import path. That resolves here and fails in
-// a bundler, which is the worst way to find out.
-const SwipeTabs = withLayoutContext(Navigator);
+/** Inbox icon with an optional unread count badge */
+function InboxTabIcon({
+  color,
+  focused,
+  unreadCount,
+}: {
+  color: string;
+  focused: boolean;
+  unreadCount: number;
+}) {
+  const colors = useColors();
+  return (
+    <View style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}>
+      <Ionicons name={focused ? 'mail' : 'mail-outline'} size={22} color={color} />
+      {unreadCount > 0 && (
+        <View
+          style={{
+            position: 'absolute',
+            top: -3,
+            right: -6,
+            minWidth: 16,
+            height: 16,
+            borderRadius: 8,
+            backgroundColor: BADGE_RED,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 3,
+            borderWidth: 1.5,
+            borderColor: colors.background,
+          }}
+        >
+        </View>
+      )}
+    </View>
+  );
+}
 
 export default function TabLayout() {
   const { isSignedIn, isLoaded, getToken } = useAuth();
   const { user } = useUser();
   const { mutateAsync: syncUser } = useSyncUser();
+  const insets = useSafeAreaInsets();
+  const colors = useColors();
 
   // Wire Clerk bearer token into the generated API client for every request
   useEffect(() => {
@@ -127,73 +140,132 @@ export default function TabLayout() {
   // of use.
 
   return (
-    <SwipeTabs
-      tabBarPosition="bottom"
+    <Tabs
       /**
        * Back walks back through the tabs you have actually visited, and
        * stops at Home.
        *
        * The default is 'firstRoute', which jumps straight to Home from
-       * wherever you are — so Home → Feed → Inbox answered one back press
-       * by skipping Feed entirely, which is not where you were. 'history'
-       * retraces the route, and because Home is the first tab it is
-       * always the last stop before the app exits.
+       * wherever you are — so Home → Feed → Community answered one back
+       * press by skipping Feed entirely, which is not where you were.
+       * 'history' retraces the route, and because Home is the first tab
+       * it is always the last stop before the app exits.
+       *
+       * Set explicitly rather than left to the default, since the default
+       * is the navigator's choice and this is ours.
        */
       backBehavior="history"
-      tabBar={(props) => (
-        <IslandTabBar {...props} badges={{ notifications: unreadCount }} />
-      )}
       screenOptions={{
-        /**
-         * The pager animates, the swipe works, and the bar above is
-         * drawn by hand — so everything material-top-tabs would style
-         * for a top bar is off. `swipeEnabled` is the whole point of
-         * being on this navigator and is left at its default of true.
-         */
-        /**
-         * A tab is not built until it is first reached.
-         *
-         * The pager would otherwise mount all five on launch, and three
-         * of them fetch on mount — so a cold start would fire the feed,
-         * the inbox and the profile before anybody had asked for them.
-         * Once mounted a tab stays mounted, which is what keeps its
-         * scroll position across a swipe past it.
-         */
-        lazy: true,
-        /** Nothing, rather than a spinner for the frame before it mounts. */
-        lazyPlaceholder: () => null,
+        headerShown: false,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textFaint,
+        tabBarStyle: {
+          backgroundColor: colors.background,
+          borderTopColor: colors.border,
+          borderTopWidth: 1,
+          // Extra bottom space for the home-indicator/gesture-nav safe
+          // area, so the icons/labels sit above it instead of the
+          // indicator overlapping the tab bar's own bottom padding.
+          height: 60 + insets.bottom,
+          paddingBottom: 8 + insets.bottom,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontFamily: 'Inter_500Medium',
+        },
       }}
     >
-      <SwipeTabs.Screen name="index" options={{ title: 'Home' }} />
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Home',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'home' : 'home-outline'} size={22} color={color} />
+          ),
+        }}
+      />
       {/*
         Holds both halves of the locker behind a toggle, so "Watchlist" is
         strictly narrower than what is in here — the watched films are in
         it too. Called that anyway: the watchlist is what people open it
-        for, and "Films" was vague enough to mean any of the other four.
+        for and what they came to the app to keep, and "Films" was vague
+        enough that it could have meant any of the four other tabs.
 
-        The route cannot move regardless: the share handler and the film
-        modal both navigate to it by path.
+        Label and route agree again now, which they did not while it was
+        called Films. The route cannot move regardless: the share handler
+        and the film modal both navigate to it by path.
       */}
-      <SwipeTabs.Screen name="watchlist" options={{ title: 'Watchlist' }} />
-      <SwipeTabs.Screen name="feed" options={{ title: 'Feed' }} />
+      <Tabs.Screen
+        name="watchlist"
+        options={{
+          title: 'Watchlist',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'albums' : 'albums-outline'} size={22} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="feed"
+        options={{
+          title: 'Feed',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'newspaper' : 'newspaper-outline'} size={22} color={color} />
+          ),
+        }}
+      />
       {/*
         Named Inbox, routed as "notifications".
 
-        Inbox because that is what the badge means — unread messages PLUS
-        follow requests waiting on an answer — and a red 3 on "Inbox"
-        explains itself where a red 3 on "Community" could have been
-        anything. The route stays "notifications" because push
-        notifications already in flight carry it as their destination. A
-        label is not an address.
+        Inbox because that is what the badge means. The count is unread
+        messages PLUS follow requests waiting on an answer, and a red 3 on
+        "Inbox" explains itself where a red 3 on "Community" could have
+        been anything — which is a fair part of why nobody found the
+        follow requests in here. Both halves are honestly an inbox:
+        somebody has done something that wants an answer.
+
+        Not "Messages", which would drop the people half out of the name
+        entirely and make that exact problem worse. Not "Friends", which
+        is a third word for a relationship the app already calls Film
+        Pals everywhere it matters.
+
+        The route stays "notifications": push notifications already in
+        flight carry "/(tabs)/notifications" as their destination and
+        anything already installed deep-links to it. A label is not an
+        address.
       */}
-      <SwipeTabs.Screen name="notifications" options={{ title: 'Inbox' }} />
+      <Tabs.Screen
+        name="notifications"
+        options={{
+          title: 'Inbox',
+          tabBarIcon: ({ color, focused }) => (
+            <InboxTabIcon color={color} focused={focused} unreadCount={unreadCount} />
+          ),
+          tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
+        }}
+      />
       {/*
         Your own locker and settings, last because that is where a profile
-        tab lives everywhere else. Signed out it shows SignedOutGate
-        rather than redirecting — a tab that bounces you to sign-in is
-        what 5.1.1(v) rejected the app over.
+        tab lives everywhere else.
+
+        It was a stack screen reached from the avatar on Home, which meant
+        the one place holding your lists, your ratings and account deletion
+        was behind a control a lot of people never pressed. The avatar
+        still works and still shows your initials — it points here now.
+
+        Signed out this shows SignedOutGate rather than redirecting, which
+        it used to do. A tab that bounces you to sign-in is what 5.1.1(v)
+        rejected the app over.
       */}
-      <SwipeTabs.Screen name="profile" options={{ title: 'Profile' }} />
-    </SwipeTabs>
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'person' : 'person-outline'} size={22} color={color} />
+          ),
+        }}
+      />
+    </Tabs>
   );
 }

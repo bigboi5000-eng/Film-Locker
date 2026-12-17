@@ -28,7 +28,6 @@ import {
 import { relativeDate } from '@/lib/formatDate';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
-import { tabBarSpace } from '@/constants/tabBar';
 import type { Palette } from '@/constants/colors';
 
 
@@ -567,7 +566,7 @@ function NotificationsScreenInner() {
             )
           }
           contentContainerStyle={
-            conversations.length === 0 ? { flex: 1 } : { paddingBottom: tabBarSpace(insets.bottom) }
+            conversations.length === 0 ? { flex: 1 } : { paddingBottom: insets.bottom + 16 }
           }
           refreshControl={
             <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.primary} />

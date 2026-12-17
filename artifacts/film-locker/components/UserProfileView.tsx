@@ -63,7 +63,6 @@ import { UserFilmsSheet, type UserFilmsMode } from '@/components/UserFilmsSheet'
 import { FilmDetailModal } from '@/components/FilmDetailModal';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';
-import { tabBarSpace } from '@/constants/tabBar';
 import { LockerBadge } from '@/components/LockerBadge';
 import { useLockerStatusByTitle, type LockerStatus, titleKey, asMediaType } from '@/hooks/useLockerTitles';
 import type { Palette } from '@/constants/colors';
@@ -130,15 +129,6 @@ export interface UserProfileViewProps {
   onBack?: () => void;
   /** Header controls for the owner's own tab: the gear, the bell. */
   headerRight?: React.ReactNode;
-  /**
-   * True on the Profile TAB, where the floating tab bar hovers over the
-   * bottom of this list and nothing reserves space for it.
-   *
-   * Passed in rather than inferred from `onBack` being absent, which
-   * happens to be true today and is not the same question: a screen can
-   * be pushed without a chevron, and a tab could one day have one.
-   */
-  underTabBar?: boolean;
 }
 
 /**
@@ -150,7 +140,7 @@ export interface UserProfileViewProps {
  * keep in step — and the rules here are the fiddly ones, with watched
  * films behind a mutual follow and the watchlist behind a one-way one.
  */
-export function UserProfileView({ clerkId, onBack, headerRight, underTabBar }: UserProfileViewProps) {
+export function UserProfileView({ clerkId, onBack, headerRight }: UserProfileViewProps) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
@@ -375,9 +365,7 @@ export function UserProfileView({ clerkId, onBack, headerRight, underTabBar }: U
           came up. Invalidation is still the fix each time; this is the
           thing that does not need every future caller to get it right. */}
       <ScrollView
-        contentContainerStyle={{
-          paddingBottom: underTabBar ? tabBarSpace(insets.bottom) : insets.bottom + 32,
-        }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl

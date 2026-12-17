@@ -30,7 +30,6 @@ import {
   getSearchPublicPlaylistsQueryKey,
 } from '@workspace/api-client-react';
 import { useColors } from '@/hooks/useColors';
-import { tabBarSpace } from '@/constants/tabBar';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Palette } from '@/constants/colors';
 
@@ -138,7 +137,7 @@ function GuestFeed() {
           columnWrapperStyle={styles.columnWrapper}
           contentContainerStyle={{
             paddingTop: 16,
-            paddingBottom: tabBarSpace(insets.bottom) + 8,
+            paddingBottom: insets.bottom + 24,
             gap: 16,
           }}
           showsVerticalScrollIndicator={false}
