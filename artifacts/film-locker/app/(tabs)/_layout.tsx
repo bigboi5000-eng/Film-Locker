@@ -215,24 +215,25 @@ export default function TabLayout() {
         The route cannot move regardless: the share handler and the film
         modal both navigate to it by path.
       */}
+      <SwipeTabs.Screen name="watchlist" options={{ title: 'Watchlist' }} />
       {/*
-        The one screen whose horizontal swipe is NOT the tab bar's.
+        The other half of the locker, as a page rather than a tab.
         
-        Its two halves — watchlist and watched — are a pager of their
-        own, and two pagers of the same orientation cannot share a
-        gesture: on Android the outer ViewPager2 intercepts the drag
-        before the inner one ever sees it, which is exactly why the
-        halves could not be swiped between. Something has to yield, and
-        it is the outer one, here, on this screen only.
+        It has no button on the bar — five is already a lot, and Watched
+        is half of the locker rather than a sixth place to be. The bar
+        shows Watchlist as selected while you are here, and the folder
+        tabs at the top of the screen are how you move between the two
+        by tapping.
         
-        So: on the Watchlist tab a horizontal swipe moves between your
-        two lists, and the bar is how you leave. Everywhere else a swipe
-        still changes tab.
+        A page of THIS pager, deliberately, after two attempts at a
+        pager inside the Watchlist screen. Two pagers of the same
+        orientation cannot share a horizontal gesture: the inner one
+        took every drag and there was no swiping out of the tab, and no
+        boolean can say "left goes between my lists, right goes to the
+        next tab". In one row there is nothing to hand over — a swipe
+        runs Home → Watchlist → Watched → Feed and keeps going.
       */}
-      <SwipeTabs.Screen
-        name="watchlist"
-        options={{ title: 'Watchlist', swipeEnabled: false }}
-      />
+      <SwipeTabs.Screen name="watched" options={{ title: 'Watched' }} />
       <SwipeTabs.Screen name="feed" options={{ title: 'Feed' }} />
       {/*
         Named Inbox, routed as "notifications".

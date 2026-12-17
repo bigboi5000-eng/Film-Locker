@@ -46,6 +46,17 @@ const TABS: Record<string, { label: string; on: IconName; off: IconName }> = {
   profile: { label: 'Profile', on: 'person', off: 'person-outline' },
 };
 
+/**
+ * Routes that are drawn by another route's button.
+ *
+ * `watched` is the other half of the locker, and a page of this pager
+ * so that one swipe can run straight through it — but it is not a sixth
+ * place to be, so it gets no button of its own and lights Watchlist's
+ * instead. Without this the bar shows nothing selected while you are on
+ * it, which reads as the app having lost its place.
+ */
+const TAB_ALIASES: Record<string, string> = { watched: 'watchlist' };
+
 export function IslandTabBar({
   state,
   navigation,
@@ -100,7 +111,12 @@ export function IslandTabBar({
             // without adding it here. Skipped rather than rendered blank.
             if (!spec) return null;
 
-            const focused = state.index === i;
+            // Focused when this button's route is current, OR when the
+            // current route is one this button stands in for.
+            const current = state.routes[state.index]?.name;
+            const focused =
+              current === route.name ||
+              (current !== undefined && TAB_ALIASES[current] === route.name);
             const color = focused ? colors.primary : colors.textFaint;
             const count = badges?.[route.name] ?? 0;
 
