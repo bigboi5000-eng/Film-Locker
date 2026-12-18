@@ -110,7 +110,7 @@ import {
   captionText,
   commentsText,
 } from "./apifyInstagram";
-import { readCaptionPromise, buildAudioContext } from "./captionPromise";
+import { readCaptionPromise, buildAudioContext, LIST_DELIVERED_MIN } from "./captionPromise";
 import { isPubliclyFetchableUrl } from "./safeUrl";
 import { analyzeUrlForFilms } from "./geminiUrlAnalyzer";
 import {
@@ -424,6 +424,56 @@ export async function processSocialLink(
 
   /** Delete a speculative download that turned out not to be needed. */
   /**
+   * An answer good enough to return, from a caption that promised more
+   * than it delivered.
+   *
+   * "10/10 movies" yielding two titles has not given you the list — it
+   * has given you whatever was title-shaped in the caption, which on
+   * Instagram is as often a hashtag or a tagged account as a film. Held
+   * rather than returned, so the clip itself gets a turn; returned at
+   * the end if nothing beats it, because two films is still better than
+   * the empty-handed answer this used to fall through to.
+   */
+  interface HeldAnswer {
+    result: ProcessSocialLinkResult;
+    count: number;
+    from: string;
+  }
+  let held: HeldAnswer | null = null;
+  /**
+   * Read through a function on purpose. `held` is only ever assigned
+   * inside settleCaption's closure, which TypeScript's flow analysis
+   * cannot see — read directly it narrows to `null` at every later use
+   * and the property accesses stop compiling.
+   */
+  const heldCount = (): number => held?.count ?? 0;
+  const heldAnswer = (): HeldAnswer | null => held;
+
+  /**
+   * Take a caption's matches, or hold them and keep looking.
+   *
+   * Returns null when the caller should carry on down the pipeline.
+   */
+  const settleCaption = (
+    caption: string,
+    result: ProcessSocialLinkResult,
+    from: string,
+  ): ProcessSocialLinkResult | null => {
+    const count = result.matches.length;
+    const promise = readCaptionPromise(caption);
+    if (!promise.promisesList || count >= LIST_DELIVERED_MIN) {
+      discardAudioDownload();
+      return result;
+    }
+    if (!held || count > held.count) held = { result, count, from };
+    warn?.(
+      { url, from, count, reason: promise.reason },
+      "processSocialLink: caption promised a list and named too few — holding it and reading the clip",
+    );
+    return null;
+  };
+
+  /**
    * Whether the head-start download has already been handed to Gemini.
    *
    * The audio can now be read in TWO places — early, when a caption
@@ -459,9 +509,16 @@ export async function processSocialLink(
       const { matches, saved, listTitle } = await timed("caption-pipeline", warn, () =>
         runMoviePipeline(pageCaption!, warn, dryRun, clerkUserId, false, { sourceUrl: url, supportsTv }));
       if (matches.length > 0) {
-        warn?.({ matchCount: matches.length }, "processSocialLink: page caption pipeline succeeded");
-        discardAudioDownload();
-        return { source: "caption", text: pageCaption, matches, saved, listTitle };
+        warn?.(
+          { matchCount: matches.length, titles: matches.map((m) => m.movie_title).slice(0, 12) },
+          "processSocialLink: page caption pipeline succeeded",
+        );
+        const settled = settleCaption(
+          pageCaption!,
+          { source: "caption", text: pageCaption, matches, saved, listTitle },
+          "page-caption",
+        );
+        if (settled) return settled;
       }
       warn?.({ url }, "processSocialLink: page caption found no films — falling back");
     } catch (err) {
@@ -570,9 +627,16 @@ export async function processSocialLink(
           const { matches, saved, listTitle } = await timed("apify-caption-pipeline", warn, () =>
             runMoviePipeline(caption, warn, dryRun, clerkUserId, false, { sourceUrl: url, supportsTv }));
           if (matches.length > 0) {
-            warn?.({ url, matchCount: matches.length }, "processSocialLink: Apify caption found films");
-            discardAudioDownload();
-            return { source: "caption", text: caption, matches, saved, listTitle };
+            warn?.(
+              { url, matchCount: matches.length, titles: matches.map((m) => m.movie_title).slice(0, 12) },
+              "processSocialLink: Apify caption found films",
+            );
+            const settled = settleCaption(
+              caption,
+              { source: "caption", text: caption, matches, saved, listTitle },
+              "apify-caption",
+            );
+            if (settled) return settled;
           }
           warn?.({ url }, "processSocialLink: Apify caption named no films — trying comments");
         }
@@ -596,8 +660,27 @@ export async function processSocialLink(
          * generous — a wrong guess rearranges two steps that both
          * happen anyway.
          */
+        /**
+         * The mp4, which Apify hands over and nothing has ever used.
+         *
+         * This is the gap that made the reported post unanswerable. On
+         * Instagram with an Apify token canDownloadMedia is FALSE —
+         * "Apify supersedes the yt-dlp routes" — and it does supersede
+         * them for the caption, the comments and the cover frame. It
+         * does not transcribe audio. So a reel whose films are only
+         * ever spoken aloud had no route at all: no audio step, no
+         * video step, and three text sources that never heard it.
+         *
+         * Apify returns the mp4 on a plain CDN URL, which is not the
+         * page yt-dlp gets turned away from — it is a file. Reading the
+         * audio off THAT costs nothing in anti-bot terms and gives the
+         * platform the one source it was missing.
+         */
+        const mediaUrl = post.videoUrl;
+        const canHearClip = Boolean(mediaUrl) || canDownloadMedia;
+
         const promise = readCaptionPromise(caption);
-        if (promise.promisesList && canDownloadMedia && !audioTried) {
+        if ((promise.promisesList || heldCount() > 0) && canHearClip && !audioTried) {
           warn?.(
             { url, reason: promise.reason },
             "processSocialLink: caption promises a list but named none — audio before comments",
@@ -612,14 +695,26 @@ export async function processSocialLink(
             const { movies, list_title } = await timed("apify-audio-first", warn, async () =>
               audioDownload
                 ? extractMoviesFromAudioFile(await audioDownload, buildAudioContext(caption))
-                : extractMoviesFromAudio(url, buildAudioContext(caption)));
+                // mediaUrl first: on Instagram the head start never
+                // started, because canDownloadMedia is false there.
+                : extractMoviesFromAudio(mediaUrl ?? url, buildAudioContext(caption)));
             if (movies.length > 0) {
               const { matches, saved, listTitle } =
                 await enrichAndSaveMatches(movies, warn, dryRun, clerkUserId, list_title, { sourceUrl: url, supportsTv });
-              if (matches.length > 0) {
-                warn?.({ url, matchCount: matches.length }, "processSocialLink: audio found the list");
+              // Only if it beat what the caption managed. A caption that
+              // named two films and a clip that names one are not the
+              // same kind of wrong, and the longer answer is the list.
+              if (matches.length > heldCount()) {
+                warn?.(
+                  { url, matchCount: matches.length, beat: heldCount(), titles: matches.map((m) => m.movie_title).slice(0, 12) },
+                  "processSocialLink: the clip's audio answered the list",
+                );
                 return { source: "audio", text: null, matches, saved, listTitle };
               }
+              warn?.(
+                { url, matchCount: matches.length, held: heldCount() },
+                "processSocialLink: audio found fewer than the caption did — keeping the caption's",
+              );
             }
             warn?.({ url }, "processSocialLink: audio named no films — falling back to comments");
           } catch (err) {
@@ -638,10 +733,22 @@ export async function processSocialLink(
         if (comments) {
           const { matches, saved, listTitle } = await timed("apify-comments-pipeline", warn, () =>
             runMoviePipeline(comments, warn, dryRun, clerkUserId, false, { sourceUrl: url, supportsTv }));
-          if (matches.length > 0) {
-            warn?.({ url, matchCount: matches.length }, "processSocialLink: Apify comments found films");
+          if (matches.length > heldCount()) {
+            warn?.(
+              { url, matchCount: matches.length, beat: heldCount() },
+              "processSocialLink: Apify comments found films",
+            );
             discardAudioDownload();
             return { source: "caption", text: comments, matches, saved, listTitle };
+          }
+          if (matches.length > 0) {
+            // The author's own caption, however thin, over the audience's
+            // — this is the step that put somebody else's favourites in
+            // a locker in the first place.
+            warn?.(
+              { url, matchCount: matches.length, held: heldCount() },
+              "processSocialLink: comments found no more than the caption did — keeping the caption's",
+            );
           }
           warn?.({ url }, "processSocialLink: Apify comments named no films — trying the cover frame");
         }
@@ -810,5 +917,17 @@ export async function processSocialLink(
   }
 
   // ── Step 4: nothing worked ────────────────────────────────────────────────
+  // Nothing beat it, so the caption's thin answer stands. Two films is
+  // a worse answer than ten and a far better one than none, which is
+  // what holding it used to fall through to.
+  const fallback = heldAnswer();
+  if (fallback) {
+    warn?.(
+      { url, from: fallback.from, matchCount: fallback.count },
+      "processSocialLink: nothing beat the held caption answer — returning it",
+    );
+    return fallback.result;
+  }
+
   return { source: "none", text: null, matches: [], saved: [], listTitle: null };
 }

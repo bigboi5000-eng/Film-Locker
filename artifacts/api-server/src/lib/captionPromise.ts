@@ -102,3 +102,18 @@ export function buildAudioContext(
     "listening to the end rather than stopping after the first few."
   );
 }
+
+/**
+ * How many films a caption has to have actually named before it counts
+ * as having delivered the list it promised.
+ *
+ * A caption reading "10/10 movies" that yields one or two titles has
+ * not given you the list — it has given you whatever happened to be
+ * title-shaped in it, which on Instagram is as likely to be a hashtag
+ * or a tagged account as a film. Below this, the clip itself gets a
+ * turn before that answer is accepted.
+ *
+ * Three rather than two: a genuine "two films that broke me" post
+ * exists, and is answered correctly by its own caption.
+ */
+export const LIST_DELIVERED_MIN = 3;
