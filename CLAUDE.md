@@ -144,6 +144,39 @@ and `playlist_items` all carry a `media_type` of `movie` or `tv`.
   server therefore serves television only to a caller that sends the
   header, which `custom-fetch.ts` does unconditionally.
 
+## The social-link pipeline
+
+`processSocialLink` tries a dozen sources in a fixed order and returns on
+the first that names a film. Two things about that order are not visible
+from any one stage, and both have cost a day.
+
+- **Step 0.5, the page caption scrape, runs before everything.** It is
+  the cheapest source and it answers most posts, so a change made to the
+  Apify branch — or to the audio steps, or to Reddit — may never run at
+  all on the post you are debugging. Read the log's stage names before
+  changing a stage: `caption-scrape`, `caption-pipeline`,
+  `apify-instagram`, `apify-caption-pipeline`, `apify-audio-first`,
+  `apify-comments-pipeline`, `apify-cover-image`, `audio-extraction`,
+  `video-extraction`.
+- **On Instagram WITH an Apify token, `canDownloadMedia` is false.** The
+  log says "Apify supersedes the yt-dlp routes", and for the caption,
+  the comments and the cover frame it does. It does **not** transcribe
+  audio, so steps 2 and 3 being switched off left a reel whose films are
+  only spoken aloud with no route to them at all. Apify returns the mp4
+  on a plain CDN URL (`post.videoUrl`) — a file, not the page yt-dlp is
+  turned away from — and that is what the audio step reads there. Any
+  new "read the clip" step on Instagram wants that URL, not `url`.
+- **A caption that promises a list and names almost nothing is not an
+  answer.** "10/10 movies" yielding one or two titles has yielded
+  hashtags or tagged accounts, not the list. `settleCaption` HOLDS such
+  a result instead of returning it, lets the clip's own audio and then
+  the comments try to beat it on count, and returns the held one at the
+  end if nothing does. `readCaptionPromise` in `lib/captionPromise.ts`
+  decides, on plurality — "a 10/10 movie" is one film.
+- Every stage logs the **titles** it matched, not just how many. If you
+  are adding a stage, do the same: the counts alone have never once been
+  enough to tell what the pipeline actually read.
+
 ## Who can see what
 
 Two bars, and they are not interchangeable. Both live in
