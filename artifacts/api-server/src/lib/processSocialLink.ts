@@ -110,6 +110,7 @@ import {
   captionText,
   commentsText,
 } from "./apifyInstagram";
+import { readCaptionPromise, buildAudioContext } from "./captionPromise";
 import { isPubliclyFetchableUrl } from "./safeUrl";
 import { analyzeUrlForFilms } from "./geminiUrlAnalyzer";
 import {
@@ -422,6 +423,15 @@ export async function processSocialLink(
     : null;
 
   /** Delete a speculative download that turned out not to be needed. */
+  /**
+   * Whether the head-start download has already been handed to Gemini.
+   *
+   * The audio can now be read in TWO places — early, when a caption
+   * promises a list it does not name, and at step 2 as the ordinary
+   * fallback — and the file is deleted by whichever gets it first.
+   */
+  let audioTried = false;
+
   const discardAudioDownload = () => {
     audioDownload?.then(
       (path) => { try { unlinkSync(path); } catch { /* already gone */ } },
@@ -567,7 +577,63 @@ export async function processSocialLink(
           warn?.({ url }, "processSocialLink: Apify caption named no films — trying comments");
         }
 
-        // 0.9b — the audience, only now that the caption has given nothing.
+        /**
+         * 0.9a½ — the clip's own audio, when the caption promised films
+         * and named none.
+         *
+         * "10/10 movies" over a reel that recites ten titles aloud is
+         * the case. The caption names nothing, so the step above finds
+         * nothing, and the post falls to the comments — which on a list
+         * post are the worst source in the pipeline. Underneath a
+         * caption like that the audience names its own favourites,
+         * argues and jokes, and whatever surfaces first is somebody
+         * else's list rather than the one in the clip.
+         *
+         * The audio has the real answer and is already downloading, so
+         * this costs no time it was not going to spend. Only the ORDER
+         * changes: comments still run below if the audio gives nothing.
+         * That is why the test for "promises a list" can afford to be
+         * generous — a wrong guess rearranges two steps that both
+         * happen anyway.
+         */
+        const promise = readCaptionPromise(caption);
+        if (promise.promisesList && canDownloadMedia && !audioTried) {
+          warn?.(
+            { url, reason: promise.reason },
+            "processSocialLink: caption promises a list but named none — audio before comments",
+          );
+          // Set before the attempt, not after it. extractMoviesFromAudioFile
+          // deletes the file it was given, so step 2 below must not come
+          // back for it whether this succeeded, found nothing, or threw —
+          // it would await a resolved promise for a path that is gone and
+          // report a download failure that never happened.
+          audioTried = true;
+          try {
+            const { movies, list_title } = await timed("apify-audio-first", warn, async () =>
+              audioDownload
+                ? extractMoviesFromAudioFile(await audioDownload, buildAudioContext(caption))
+                : extractMoviesFromAudio(url, buildAudioContext(caption)));
+            if (movies.length > 0) {
+              const { matches, saved, listTitle } =
+                await enrichAndSaveMatches(movies, warn, dryRun, clerkUserId, list_title, { sourceUrl: url, supportsTv });
+              if (matches.length > 0) {
+                warn?.({ url, matchCount: matches.length }, "processSocialLink: audio found the list");
+                return { source: "audio", text: null, matches, saved, listTitle };
+              }
+            }
+            warn?.({ url }, "processSocialLink: audio named no films — falling back to comments");
+          } catch (err) {
+            // Not fatal, and not silent: this is a paid download and a
+            // paid model call, and a failure here used to be invisible
+            // because the comments below would quietly answer instead.
+            warn?.({ url, err }, "processSocialLink: audio-first attempt failed — falling back to comments");
+            noteIfRefusal(err);
+          }
+        }
+
+        // 0.9b — the audience, only now that the caption has given
+        // nothing, and the clip's own audio has had its turn if the
+        // caption said there was a list to hear.
         const comments = commentsText(post);
         if (comments) {
           const { matches, saved, listTitle } = await timed("apify-comments-pipeline", warn, () =>
@@ -670,24 +736,33 @@ export async function processSocialLink(
     // For private posts, very new content, or anything Gemini's search index
     // hasn't indexed yet — download the audio and analyse it directly. Only
     // catches films that are actually narrated aloud.
-    try {
-      const { movies: audioMatches, list_title: audioListTitle } = await timed("audio-extraction", warn, async () =>
-        // Reuse the head start when there is one; otherwise download now.
-        audioDownload
-          ? extractMoviesFromAudioFile(await audioDownload)
-          : extractMoviesFromAudio(url));
-      warn?.({ url, matchCount: audioMatches.length }, "processSocialLink: audio extraction complete");
+    // Already read above, when the caption promised a list. Its file is
+    // gone and its answer was "nothing", so asking again would buy a
+    // second download for the same silence — and routing that through
+    // the catch below would log a download failure that never happened.
+    if (audioTried) {
+      warn?.({ url }, "processSocialLink: audio already read before the comments — straight to video");
+    } else {
+      try {
+        audioTried = true;
+        const { movies: audioMatches, list_title: audioListTitle } = await timed("audio-extraction", warn, async () =>
+          // Reuse the head start when there is one; otherwise download now.
+          audioDownload
+            ? extractMoviesFromAudioFile(await audioDownload)
+            : extractMoviesFromAudio(url));
+        warn?.({ url, matchCount: audioMatches.length }, "processSocialLink: audio extraction complete");
 
-      if (audioMatches.length > 0) {
-        const { matches, saved, listTitle } =
-          await enrichAndSaveMatches(audioMatches, warn, dryRun, clerkUserId, audioListTitle, { sourceUrl: url, supportsTv });
-        return { source: "audio", text: null, matches, saved, listTitle };
+        if (audioMatches.length > 0) {
+          const { matches, saved, listTitle } =
+            await enrichAndSaveMatches(audioMatches, warn, dryRun, clerkUserId, audioListTitle, { sourceUrl: url, supportsTv });
+          return { source: "audio", text: null, matches, saved, listTitle };
+        }
+
+        warn?.({ url }, "processSocialLink: audio extraction returned no matches — falling back to video");
+      } catch (err) {
+        warn?.({ url, err }, "processSocialLink: audio extraction failed — falling back to video");
+        noteIfRefusal(err);
       }
-
-      warn?.({ url }, "processSocialLink: audio extraction returned no matches — falling back to video");
-    } catch (err) {
-      warn?.({ url, err }, "processSocialLink: audio extraction failed — falling back to video");
-      noteIfRefusal(err);
     }
 
     // ── Step 3: yt-dlp video fallback ──────────────────────────────────────

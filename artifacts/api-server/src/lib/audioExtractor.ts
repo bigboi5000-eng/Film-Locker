@@ -134,7 +134,13 @@ export function startAudioDownload(videoUrl: string): Promise<string> {
  * Analyse an already-downloaded audio file. Deletes the local file when done.
  */
 export async function extractMoviesFromAudioFile(
-  audioPath: string
+  audioPath: string,
+  /**
+   * What the post says about itself, when the caller has it. See
+   * buildAudioContext in captionPromise.ts — it is for the SHAPE of the
+   * post, never for titles.
+   */
+  context?: string
 ): Promise<GeminiExtractionResult> {
   const ai = getClient();
   try {
@@ -142,7 +148,7 @@ export async function extractMoviesFromAudioFile(
       ai,
       audioPath,
       "audio/mpeg",
-      AUDIO_PROMPT,
+      context ? `${AUDIO_PROMPT}\n\n${context}` : AUDIO_PROMPT,
       "social-clip-audio"
     );
   } finally {
@@ -157,7 +163,8 @@ export async function extractMoviesFromAudioFile(
  * Always cleans up both the local temp file and the Gemini-hosted file.
  */
 export async function extractMoviesFromAudio(
-  videoUrl: string
+  videoUrl: string,
+  context?: string
 ): Promise<GeminiExtractionResult> {
-  return extractMoviesFromAudioFile(await downloadAudio(videoUrl));
+  return extractMoviesFromAudioFile(await downloadAudio(videoUrl), context);
 }
