@@ -86,7 +86,20 @@ async function downloadAudio(videoUrl: string): Promise<string> {
     // and the only bound on how much of Railway's fixed disk allowance that
     // burns is how fast the network is — with concurrent requests each
     // getting their own temp file.
-    "--match-filter", "duration<600",
+    // The "?" after the operator is load-bearing: it lets an item whose
+    // duration is UNKNOWN through. Without it yt-dlp rejects anything the
+    // extractor could not put a duration on — and a direct CDN mp4, which
+    // is what Apify hands back for an Instagram reel, goes through the
+    // generic extractor, which reports no duration at all. yt-dlp then
+    // logs "does not pass filter (duration<600), skipping" and exits
+    // ZERO, so the only sign of it was the missing output file below.
+    // That is the whole reason the Instagram audio route never ran.
+    //
+    // On a page URL (YouTube, TikTok) the extractor does know the
+    // duration, so the cap still rejects a multi-hour VOD exactly as
+    // before — the "?" only changes the case where there is no duration
+    // to compare, and there --max-filesize is the guard that holds.
+    "--match-filter", "duration<?600",
     "--max-filesize", "50M",
     "--no-playlist",
     "--quiet",
@@ -105,7 +118,15 @@ async function downloadAudio(videoUrl: string): Promise<string> {
   }
 
   if (!existsSync(outPath)) {
-    throw new Error(`yt-dlp exited cleanly but produced no output file at ${outPath}`);
+    // Exit zero and no file means yt-dlp declined the item rather than
+    // failing at it — overwhelmingly --match-filter or --max-filesize,
+    // both of which it reports and then exits cleanly. Say so: the bare
+    // "produced no output file" named a temp path and nothing else, and
+    // cost a debugging round on a reel whose audio never got read.
+    throw new Error(
+      `yt-dlp produced no audio for ${videoUrl} — exited cleanly, so it declined the item ` +
+        `(--match-filter duration, or --max-filesize) rather than failing to fetch it`,
+    );
   }
 
   return outPath;

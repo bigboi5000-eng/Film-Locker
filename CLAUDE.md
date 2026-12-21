@@ -176,6 +176,30 @@ from any one stage, and both have cost a day.
 - Every stage logs the **titles** it matched, not just how many. If you
   are adding a stage, do the same: the counts alone have never once been
   enough to tell what the pipeline actually read.
+- **A stage that was HELD must not log "found no films".** Three rounds
+  of one bug were spent reading the log and suspecting the wrong stage,
+  because the fallthrough line after `if (settled) return settled` fired
+  whether the stage had read nothing or had read films that settle was
+  holding. `fellThrough()` takes both wordings and picks by the stage's
+  own match count. Every one of the eleven answering stages settles and
+  every fallthrough goes through it — twice now the bug has been a stage
+  nobody routed through the rule.
+- **yt-dlp's `--match-filter "duration<600"` REJECTS anything whose
+  duration it does not know**, and then exits **zero** having written no
+  file. A direct CDN mp4 — which is exactly what Apify hands back for a
+  reel — goes through yt-dlp's *generic* extractor, which reports no
+  duration at all, so the Instagram audio route was turned away before it
+  ever fetched anything: `does not pass filter (duration<600), skipping`.
+  The `?` goes after the OPERATOR, not the number: `duration<?600` lets an
+  unknown duration through while still rejecting a known over-cap one, so
+  a page URL (YouTube, TikTok) is capped exactly as before. On a direct
+  file the length guard is inert either way and `--max-filesize` is what
+  holds — verified: it aborts mid-download and writes nothing.
+- Because that exits zero, the only trace was `downloadAudio` throwing
+  "produced no output file" with a temp path and no reason. **An error
+  from a stage goes in the log MESSAGE, not only in a field** — Railway's
+  log view collapses object fields, so an `err` passed beside the message
+  is not on screen when somebody reads the log back to you.
 
 ## Who can see what
 

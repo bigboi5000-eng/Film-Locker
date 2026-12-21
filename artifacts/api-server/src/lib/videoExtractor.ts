@@ -88,8 +88,12 @@ async function downloadVideo(videoUrl: string): Promise<string> {
     // becomes a no-op and the exceptions still end up as mp4.
     "--remux-video", "mp4",
     // Skip anything longer than 10 minutes — short-form list content this
-    // fallback targets is almost always well under that.
-    "--match-filter", "duration<600",
+    // fallback targets is almost always well under that. The "?" lets an
+    // item with NO known duration through; see the long note on the same
+    // filter in audioExtractor.ts. Without it a direct media URL is
+    // rejected before it is fetched, and yt-dlp exits zero having done
+    // nothing.
+    "--match-filter", "duration<?600",
     "--max-filesize", "30M",
     "--no-playlist",
     "--quiet",

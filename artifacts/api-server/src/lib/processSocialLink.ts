@@ -511,6 +511,23 @@ export async function processSocialLink(
     return null;
   };
 
+  /**
+   * The line a stage logs when it did NOT answer.
+   *
+   * Two completely different things arrive here: a stage that genuinely
+   * read nothing, and a stage that read films and had them held because a
+   * list was promised and the clip has not been heard yet. Reporting both
+   * as "found no films" is how the last two debugging rounds were spent
+   * looking at the wrong stage — the log said the preview image had found
+   * no films on a post where it had found some and settle was holding
+   * them. Every stage goes through this now so no stage can lie again.
+   */
+  const fellThrough = (matchCount: number, nothing: string, heldLine: string) =>
+    warn?.(
+      { url, matchCount, held: heldCount() },
+      matchCount > 0 ? heldLine : nothing,
+    );
+
   /** A caption, which is also where the promise of a list comes from. */
   const settleCaption = (
     caption: string,
@@ -577,11 +594,10 @@ export async function processSocialLink(
         );
         if (settled) return settled;
       }
-      warn?.(
-        { url, held: heldCount() },
-        heldCount() > 0
-          ? "processSocialLink: page caption's films are held — carrying on to the clip"
-          : "processSocialLink: page caption found no films — falling back",
+      fellThrough(
+        matches.length,
+        "processSocialLink: page caption found no films — falling back",
+        "processSocialLink: page caption's films are held — carrying on to the clip",
       );
     } catch (err) {
       warn?.({ url, err }, "processSocialLink: caption pipeline failed — falling back");
@@ -615,15 +631,26 @@ export async function processSocialLink(
               { url, matchCount: matches.length, comments: post.comments.length },
               "processSocialLink: reddit thread found films"
             );
-            discardAudioDownload();
-            return { source: "caption", text: thread, matches, saved, listTitle };
+            // Through settle like everything else. A Reddit post can
+            // promise a list too ("10/10 movies"), and the thread under
+            // it is the audience — the same kind of source as Instagram's
+            // comments, which hold. The last two rounds of this bug were
+            // each a stage nobody had routed through the rule; this was
+            // the last one left.
+            const settled = settle(
+              { source: "caption", text: thread, matches, saved, listTitle },
+              "reddit-thread",
+            );
+            if (settled) return settled;
           }
         }
         warn?.(
-          { url, comments: post.comments.length },
+          { url, comments: post.comments.length, held: heldCount() },
           post.comments.length === 0
             ? "processSocialLink: reddit found no films, and the actor returned no comments — check whether it supports them"
-            : "processSocialLink: reddit found no films — falling back"
+            : heldCount() > 0
+              ? "processSocialLink: reddit thread's films are held — carrying on to the clip"
+              : "processSocialLink: reddit found no films — falling back"
         );
       }
     } catch (err) {
@@ -643,6 +670,7 @@ export async function processSocialLink(
   // before the downloads because it is cheaper than either and, on the
   // platform that needs it most, the downloads cannot succeed at all.
   try {
+    let previewMatched = 0;
     const preview = await timed("preview-image", warn, () => extractMoviesFromPreviewImage(url));
     if (preview && preview.movies.length > 0) {
       warn?.(
@@ -651,6 +679,7 @@ export async function processSocialLink(
       );
       const { matches, saved, listTitle } =
         await enrichAndSaveMatches(preview.movies, warn, dryRun, clerkUserId, preview.list_title, { sourceUrl: url, supportsTv });
+      previewMatched = matches.length;
       if (matches.length > 0) {
         // Through settle, because a cover frame is not a list either: it
         // names the one film it shows, and on a "10/10 movies" post that
@@ -660,7 +689,11 @@ export async function processSocialLink(
         if (settled) return settled;
       }
     }
-    warn?.({ url }, "processSocialLink: preview image found no films — falling back");
+    fellThrough(
+      previewMatched,
+      "processSocialLink: preview image found no films — falling back",
+      "processSocialLink: preview image's films are held — carrying on to the clip",
+    );
   } catch (err) {
     warn?.({ url, err }, "processSocialLink: preview image extraction failed — falling back");
   }
@@ -707,7 +740,11 @@ export async function processSocialLink(
             );
             if (settled) return settled;
           }
-          warn?.({ url }, "processSocialLink: Apify caption named no films — trying comments");
+          fellThrough(
+            matches.length,
+            "processSocialLink: Apify caption named no films — trying comments",
+            "processSocialLink: Apify caption's films are held — reading the clip first",
+          );
         }
 
         /**
@@ -768,6 +805,7 @@ export async function processSocialLink(
           // it would await a resolved promise for a path that is gone and
           // report a download failure that never happened.
           audioTried = true;
+          let audioMatched = 0;
           try {
             const { movies, list_title } = await timed("apify-audio-first", warn, async () =>
               audioDownload
@@ -778,6 +816,7 @@ export async function processSocialLink(
             if (movies.length > 0) {
               const { matches, saved, listTitle } =
                 await enrichAndSaveMatches(movies, warn, dryRun, clerkUserId, list_title, { sourceUrl: url, supportsTv });
+              audioMatched = matches.length;
               warn?.(
                 { url, matchCount: matches.length, held: heldCount(), titles: matches.map((m) => m.movie_title).slice(0, 12) },
                 "processSocialLink: the clip's audio named films",
@@ -792,12 +831,24 @@ export async function processSocialLink(
               );
               if (settled) return settled;
             }
-            warn?.({ url }, "processSocialLink: audio named no films — falling back to comments");
+            fellThrough(
+              audioMatched,
+              "processSocialLink: audio named no films — falling back to comments",
+              "processSocialLink: the clip's audio named fewer than what is held — falling back to comments",
+            );
           } catch (err) {
             // Not fatal, and not silent: this is a paid download and a
             // paid model call, and a failure here used to be invisible
             // because the comments below would quietly answer instead.
-            warn?.({ url, err }, "processSocialLink: audio-first attempt failed — falling back to comments");
+            // The reason goes in the MESSAGE, not only in a field. This
+            // failed once in production and the report showed the line
+            // with no `err` beside it, because the log viewer collapses
+            // object fields — so the one fact needed to fix it was the
+            // one thing not on screen.
+            warn?.(
+              { url, err, viaApifyMedia: Boolean(mediaUrl) },
+              `processSocialLink: audio-first attempt failed — falling back to comments: ${(err as Error)?.message ?? String(err)}`,
+            );
             noteIfRefusal(err);
           }
         }
@@ -817,7 +868,11 @@ export async function processSocialLink(
             const settled = settle({ source: "caption", text: comments, matches, saved, listTitle }, "apify-comments");
             if (settled) return settled;
           }
-          warn?.({ url }, "processSocialLink: Apify comments named no films — trying the cover frame");
+          fellThrough(
+            matches.length,
+            "processSocialLink: Apify comments named no films — trying the cover frame",
+            "processSocialLink: Apify comments' films are held — trying the cover frame",
+          );
         }
 
         // 0.9c — the cover frame, from Apify's CDN URL rather than a page
@@ -832,11 +887,13 @@ export async function processSocialLink(
           // imagery as Godzilla and resolves at TMDB perfectly well; the
           // comments saying it is AI-generated were fetched three lines
           // up and discarded.
+          let coverMatched = 0;
           const image = await timed("apify-cover-image", warn, () =>
             extractMoviesFromImageUrl(post.imageUrl!, buildImageContext([caption, comments])));
           if (image && image.movies.length > 0) {
             const { matches, saved, listTitle } =
               await enrichAndSaveMatches(image.movies, warn, dryRun, clerkUserId, image.list_title, { sourceUrl: url, supportsTv });
+            coverMatched = matches.length;
             if (matches.length > 0) {
               warn?.(
                 { url, matchCount: matches.length, titles: matches.map((m) => m.movie_title).slice(0, 12) },
@@ -846,7 +903,11 @@ export async function processSocialLink(
               if (settled) return settled;
             }
           }
-          warn?.({ url }, "processSocialLink: Apify cover frame found no films");
+          fellThrough(
+            coverMatched,
+            "processSocialLink: Apify cover frame found no films",
+            "processSocialLink: Apify cover frame's films are held",
+          );
         }
       }
     } catch (err) {
@@ -883,6 +944,7 @@ export async function processSocialLink(
   // yt-dlp, so it goes straight to the audio/video steps below instead.
   if (!skipGrounding) {
     try {
+      let groundingMatched = 0;
       const { movies: matches, list_title: listTitle } = await timed("gemini-url-grounding", warn, () =>
         analyzeUrlForFilms(url));
       warn?.({ url, matchCount: matches.length, matches }, "processSocialLink: Gemini URL analysis complete");
@@ -892,6 +954,7 @@ export async function processSocialLink(
           await timed("enrich-and-save", warn, () =>
             enrichAndSaveMatches(matches, warn, dryRun, clerkUserId, listTitle, { sourceUrl: url, supportsTv }));
         discardAudioDownload();
+        groundingMatched = enriched.length;
         const settled = settle(
           { source: "caption", text: null, matches: enriched, saved, listTitle: enrichedListTitle },
           "grounding",
@@ -899,7 +962,11 @@ export async function processSocialLink(
         if (settled) return settled;
       }
 
-      warn?.({ url }, "processSocialLink: Gemini URL analysis returned no matches — falling back to audio");
+      fellThrough(
+        groundingMatched,
+        "processSocialLink: Gemini URL analysis returned no matches — falling back to audio",
+        "processSocialLink: Gemini URL analysis' films are held — falling back to audio",
+      );
     } catch (err) {
       warn?.({ url, err }, "processSocialLink: Gemini URL analysis failed — falling back to audio");
     }
@@ -933,14 +1000,20 @@ export async function processSocialLink(
             : extractMoviesFromAudio(url));
         warn?.({ url, matchCount: audioMatches.length }, "processSocialLink: audio extraction complete");
 
+        let step2Matched = 0;
         if (audioMatches.length > 0) {
           const { matches, saved, listTitle } =
             await enrichAndSaveMatches(audioMatches, warn, dryRun, clerkUserId, audioListTitle, { sourceUrl: url, supportsTv });
+          step2Matched = matches.length;
           const settled = settle({ source: "audio", text: null, matches, saved, listTitle }, "audio");
           if (settled) return settled;
         }
 
-        warn?.({ url }, "processSocialLink: audio extraction returned no matches — falling back to video");
+        fellThrough(
+          step2Matched,
+          "processSocialLink: audio extraction returned no matches — falling back to video",
+          "processSocialLink: the clip's audio named fewer than what is held — falling back to video",
+        );
       } catch (err) {
         warn?.({ url, err }, "processSocialLink: audio extraction failed — falling back to video");
         noteIfRefusal(err);
