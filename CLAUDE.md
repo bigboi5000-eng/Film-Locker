@@ -173,6 +173,15 @@ from any one stage, and both have cost a day.
   the comments try to beat it on count, and returns the held one at the
   end if nothing does. `readCaptionPromise` in `lib/captionPromise.ts`
   decides, on plurality — "a 10/10 movie" is one film.
+- **The promise is read whether or not the caption named anything.** It
+  used to be read inside `if (matches.length > 0)`, by way of
+  `settleCaption` — so a caption that promised a list and yielded NOTHING
+  was the one caption that never set the flag, and that is the strongest
+  case there is: "4 films I always recommend" with no titles in it means
+  the list is spoken or on screen. The preview image then answered on
+  sight and the clip was never heard. `notePromisedList` is now called
+  before the match test, with a count of zero, and is the ONLY place that
+  reads `readCaptionPromise`.
 - Every stage logs the **titles** it matched, not just how many. If you
   are adding a stage, do the same: the counts alone have never once been
   enough to tell what the pipeline actually read.

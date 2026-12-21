@@ -529,22 +529,37 @@ export async function processSocialLink(
       matchCount > 0 ? heldLine : nothing,
     );
 
+  /**
+   * Set the "a list was promised" flag from a caption, whatever its pipeline
+   * managed to get out of it.
+   *
+   * Called with a count of ZERO too, and that is the case that matters most.
+   * A caption reading "4 films I always recommend" that yields NO titles is
+   * the strongest signal there is that the list is spoken aloud or shown on
+   * screen rather than written down — and it was the one caption that
+   * skipped the hold entirely, because the promise used to be read only
+   * inside `if (matches.length > 0)` by way of settleCaption. Nothing set
+   * the flag, so the preview image answered on sight and the clip was never
+   * heard: the exact post this was all meant to fix.
+   */
+  const notePromisedList = (caption: string, count: number, from: string) => {
+    if (listPromised) return;
+    const promise = readCaptionPromise(caption);
+    if (!promise.promisesList || count >= LIST_DELIVERED_MIN) return;
+    listPromised = true;
+    warn?.(
+      { url, from, count, reason: promise.reason },
+      "processSocialLink: caption promised a list and named too few — reading the clip before anything else answers",
+    );
+  };
+
   /** A caption, which is also where the promise of a list comes from. */
   const settleCaption = (
     caption: string,
     result: ProcessSocialLinkResult,
     from: string,
   ): ProcessSocialLinkResult | null => {
-    const promise = readCaptionPromise(caption);
-    if (promise.promisesList && result.matches.length < LIST_DELIVERED_MIN) {
-      if (!listPromised) {
-        listPromised = true;
-        warn?.(
-          { url, from, count: result.matches.length, reason: promise.reason },
-          "processSocialLink: caption promised a list and named too few — reading the clip before anything else answers",
-        );
-      }
-    }
+    notePromisedList(caption, result.matches.length, from);
     return settle(result, from);
   };
 
@@ -583,6 +598,9 @@ export async function processSocialLink(
     try {
       const { matches, saved, listTitle } = await timed("caption-pipeline", warn, () =>
         runMoviePipeline(pageCaption!, warn, dryRun, clerkUserId, false, { sourceUrl: url, supportsTv }));
+      // BEFORE the match test, not inside it. A caption that promises a list
+      // and names nothing at all still promised a list.
+      notePromisedList(pageCaption!, matches.length, "page-caption");
       if (matches.length > 0) {
         warn?.(
           { matchCount: matches.length, titles: matches.map((m) => m.movie_title).slice(0, 12) },
@@ -803,13 +821,10 @@ export async function processSocialLink(
         const canHearClip = Boolean(mediaUrl) || canDownloadMedia;
 
         if (caption) {
-          // Re-read here only to set the flag when the page scrape above
-          // found no caption at all and Apify's is the first one seen.
-          const promise = readCaptionPromise(caption);
-          if (promise.promisesList && heldCount() < LIST_DELIVERED_MIN && !listPromised) {
-            listPromised = true;
-            warn?.({ url, reason: promise.reason }, "processSocialLink: Apify's caption promises a list — reading the clip first");
-          }
+          // Only reaches the flag when the page scrape above found no caption
+          // at all and Apify's is the first one seen; otherwise step 0.5 has
+          // already decided and this returns immediately.
+          notePromisedList(caption, heldCount(), "apify-caption-precheck");
         }
         if (listPromised && canHearClip && !audioTried) {
           warn?.(
