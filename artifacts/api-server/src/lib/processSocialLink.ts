@@ -115,6 +115,7 @@ import { isPubliclyFetchableUrl } from "./safeUrl";
 import { analyzeUrlForFilms } from "./geminiUrlAnalyzer";
 import {
   extractMoviesFromAudio,
+  extractMoviesFromMediaUrl,
   extractMoviesFromAudioFile,
   startAudioDownload,
 } from "./audioExtractor";
@@ -826,9 +827,18 @@ export async function processSocialLink(
             const { movies, list_title } = await timed("apify-audio-first", warn, async () =>
               audioDownload
                 ? extractMoviesFromAudioFile(await audioDownload, buildAudioContext(caption))
-                // mediaUrl first: on Instagram the head start never
-                // started, because canDownloadMedia is false there.
-                : extractMoviesFromAudio(mediaUrl ?? url, buildAudioContext(caption)));
+                : mediaUrl
+                  // The direct-media route, which does not involve yt-dlp:
+                  // Apify has already got past the part Instagram refuses
+                  // and handed over an mp4 on a CDN, and what is left is
+                  // fetching a file. yt-dlp is a tool for pages, and its
+                  // page-shaped defaults are what kept this step from ever
+                  // running. See downloadAudioFromMediaUrl.
+                  ? extractMoviesFromMediaUrl(mediaUrl, buildAudioContext(caption))
+                  // No mp4 from Apify: the page is all there is, and only
+                  // yt-dlp can try that — on Instagram it will be refused,
+                  // which the log says plainly now.
+                  : extractMoviesFromAudio(url, buildAudioContext(caption)));
             if (movies.length > 0) {
               const { matches, saved, listTitle } =
                 await enrichAndSaveMatches(movies, warn, dryRun, clerkUserId, list_title, { sourceUrl: url, supportsTv });

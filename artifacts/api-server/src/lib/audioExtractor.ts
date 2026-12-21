@@ -19,7 +19,7 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -175,6 +175,143 @@ export async function extractMoviesFromAudioFile(
   } finally {
     try { unlinkSync(audioPath); } catch { /* ignore */ }
   }
+}
+
+// ── The direct-media route: no yt-dlp at all ─────────────────────────────────
+
+/** How much of a clip we will pull down before giving up on it. */
+const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+/** Long enough for a slow CDN, short enough to leave the request a budget. */
+const MEDIA_FETCH_TIMEOUT_MS = 20_000;
+const FFMPEG_TIMEOUT_MS = 60_000;
+
+function ffmpegBin(): string {
+  return process.env["FFMPEG_PATH"] ?? "ffmpeg";
+}
+
+/**
+ * Pull the audio out of a DIRECT media URL — an mp4 sitting on a CDN, which
+ * is what Apify hands back for an Instagram reel.
+ *
+ * Deliberately NOT yt-dlp. yt-dlp is a tool for pages: it asks an extractor
+ * about a video, applies filters written in terms of a video's metadata, and
+ * only then downloads. Pointed at a bare file it falls to the generic
+ * extractor, which knows nothing about it — and the duration filter then
+ * REJECTED it and exited zero, which is how the Instagram audio route came
+ * to never run while looking like it had been tried. None of that machinery
+ * is wanted here: Apify has already done the part Instagram would refuse,
+ * and what is left is "fetch a file, keep the audio".
+ *
+ * So: fetch the bytes, hand them to ffmpeg. No extractor, no filters, no
+ * cookies, no 40MB Python binary to boot (measured at ~1.9s against ~0.3s
+ * for this path on a 60-second, 6.7MB clip).
+ *
+ * ffmpeg is NOT given the URL directly, though it can read HTTP. Doing that
+ * makes it seek inside a remote file, which needs the CDN to honour range
+ * requests AND the mp4 to carry its index at the front. Both are usually
+ * true of Instagram and neither is guaranteed, and a route that fails only
+ * on the posts whose index is at the end is the kind of thing this pipeline
+ * has already lost two days to. Fetching whole costs a temp file.
+ *
+ * The caller owns the returned path and must delete it.
+ */
+export async function downloadAudioFromMediaUrl(mediaUrl: string): Promise<string> {
+  // The URL comes from Apify rather than the user, but this process can read
+  // the filesystem and ffmpeg will happily open file:// — so the check is
+  // here regardless of how trustworthy today's caller is.
+  let parsed: URL;
+  try {
+    parsed = new URL(mediaUrl);
+  } catch {
+    throw new Error("media URL is not a URL");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`media URL is not http(s): ${parsed.protocol}`);
+  }
+
+  const mediaPath = join(tmpdir(), `film-locker-media-${randomUUID()}`);
+  const outPath = join(tmpdir(), `film-locker-audio-${randomUUID()}.mp3`);
+
+  try {
+    const res = await fetch(mediaUrl, {
+      signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS),
+      redirect: "follow",
+    });
+    if (!res.ok) throw new Error(`CDN returned ${res.status} ${res.statusText}`);
+    if (!res.body) throw new Error("CDN returned no body");
+
+    // Content-Length first where there is one, so an oversized clip costs a
+    // header rather than fifty megabytes.
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (declared > MAX_MEDIA_BYTES) {
+      throw new Error(`clip is ${Math.round(declared / 1e6)}MB, over the ${MAX_MEDIA_BYTES / 1e6}MB cap`);
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      total += chunk.byteLength;
+      // And again as it arrives, because a chunked response declares nothing.
+      if (total > MAX_MEDIA_BYTES) {
+        throw new Error(`clip exceeded the ${MAX_MEDIA_BYTES / 1e6}MB cap while downloading`);
+      }
+      chunks.push(Buffer.from(chunk));
+    }
+    writeFileSync(mediaPath, Buffer.concat(chunks));
+
+    // Mono 16 kHz, same as the yt-dlp path: speech lives below 8 kHz and
+    // there is no second channel worth keeping in a phone-shot clip, so
+    // this is several times smaller to upload at no cost to what Gemini
+    // can make out. Args as an array — never a shell string.
+    await execFileAsync(
+      ffmpegBin(),
+      [
+        "-nostdin",
+        "-loglevel", "error",
+        "-i", mediaPath,
+        "-vn",
+        "-ac", "1",
+        "-ar", "16000",
+        "-c:a", "libmp3lame",
+        "-q:a", "7",
+        "-y",
+        outPath,
+      ],
+      { timeout: FFMPEG_TIMEOUT_MS },
+    );
+
+    if (!existsSync(outPath)) {
+      throw new Error("ffmpeg wrote no audio file");
+    }
+    return outPath;
+  } catch (err) {
+    // A clip with no audio track at all is an ordinary thing to be handed —
+    // a silent "Top 10" countdown whose list is on-screen text — and it is
+    // the VIDEO route's cue, not a fault. ffmpeg exits non-zero with
+    // "Output file does not contain any stream", which is forty lines of
+    // command line in a log if it is passed through raw.
+    if (/does not contain any stream/.test((err as Error).message ?? "")) {
+      try { unlinkSync(outPath); } catch { /* may not exist */ }
+      throw new Error(`the clip at ${parsed.host} has no audio track — nothing is spoken in it`);
+    }
+    try { unlinkSync(outPath); } catch { /* may not exist */ }
+    throw new Error(`could not read audio from ${parsed.host}: ${(err as Error).message}`);
+  } finally {
+    // The video is of no further use either way; only the mp3 is returned.
+    try { unlinkSync(mediaPath); } catch { /* may not exist */ }
+  }
+}
+
+/**
+ * Read the films named aloud in a clip at a direct media URL.
+ *
+ * The Instagram path: Apify names the mp4, this reads it.
+ */
+export async function extractMoviesFromMediaUrl(
+  mediaUrl: string,
+  context?: string
+): Promise<GeminiExtractionResult> {
+  return extractMoviesFromAudioFile(await downloadAudioFromMediaUrl(mediaUrl), context);
 }
 
 /**

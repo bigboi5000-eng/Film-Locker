@@ -184,6 +184,18 @@ from any one stage, and both have cost a day.
   own match count. Every one of the eleven answering stages settles and
   every fallthrough goes through it — twice now the bug has been a stage
   nobody routed through the rule.
+- **The Instagram audio route does not use yt-dlp**, and should not be put
+  back on it. Apify has already done the part Instagram refuses and handed
+  over an mp4 on a CDN; what is left is fetching a file, which
+  `downloadAudioFromMediaUrl` does with `fetch` and one ffmpeg call —
+  measured at ~0.3s against yt-dlp's ~1.9s on a 60-second, 6.7MB clip,
+  because yt-dlp boots a 40MB Python binary and probes the "page" first.
+  yt-dlp is still right for YouTube and TikTok, where there IS a page.
+  ffmpeg is given the local file, never the URL: reading HTTP directly
+  makes it seek inside a remote mp4, which needs the CDN to honour range
+  requests and the file to carry its index at the front — usually true of
+  Instagram, guaranteed by neither, and a route that fails only on the
+  posts whose index is at the end is this pipeline's favourite shape of bug.
 - **yt-dlp's `--match-filter "duration<600"` REJECTS anything whose
   duration it does not know**, and then exits **zero** having written no
   file. A direct CDN mp4 — which is exactly what Apify hands back for a
