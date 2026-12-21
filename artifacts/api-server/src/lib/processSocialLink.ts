@@ -326,12 +326,12 @@ export async function processSocialLink(
   if (searchQuery) {
     warn?.({ url, searchQuery }, "processSocialLink: search URL detected — running text pipeline on query");
     try {
-      const { matches, saved, listTitle } = await runMoviePipeline(searchQuery, warn, dryRun, clerkUserId, true, { sourceUrl: url, supportsTv });
-      warn?.({ matchCount: matches.length }, "processSocialLink: search query pipeline complete");
-      return { source: "caption", text: searchQuery, matches, saved, listTitle };
-    } catch (err) {
-      warn?.({ url, searchQuery, err }, "processSocialLink: search query pipeline failed");
-      return { source: "none", text: searchQuery, matches: [], saved: [], listTitle: null };
+       const { matches, saved, listTitle } = await runMoviePipeline(searchQuery, warn, dryRun, clerkUserId, true, { sourceUrl: url, supportsTv });
+       warn?.({ matchCount: matches.length }, "processSocialLink: search query pipeline complete");
+       return { source: "caption", text: searchQuery, matches, saved, listTitle };
+     } catch (err) {
+       warn?.({ url, searchQuery, err }, "processSocialLink: search query pipeline failed");
+       return { source: "none", text: searchQuery, matches: [], saved: [], listTitle: null };
     }
   }
 
@@ -669,33 +669,49 @@ export async function processSocialLink(
   // with the title set over it, and the image extractor reads both. It runs
   // before the downloads because it is cheaper than either and, on the
   // platform that needs it most, the downloads cannot succeed at all.
-  try {
-    let previewMatched = 0;
-    const preview = await timed("preview-image", warn, () => extractMoviesFromPreviewImage(url));
-    if (preview && preview.movies.length > 0) {
-      warn?.(
-        { url, matchCount: preview.movies.length, titles: preview.movies.map((m) => m.movie_title).slice(0, 12) },
-        "processSocialLink: preview image found films",
-      );
-      const { matches, saved, listTitle } =
-        await enrichAndSaveMatches(preview.movies, warn, dryRun, clerkUserId, preview.list_title, { sourceUrl: url, supportsTv });
-      previewMatched = matches.length;
-      if (matches.length > 0) {
-        // Through settle, because a cover frame is not a list either: it
-        // names the one film it shows, and on a "10/10 movies" post that
-        // is one of ten. This is the step that answered the reported
-        // post, seven seconds before the audio would have.
-        const settled = settle({ source: "image", text: null, matches, saved, listTitle }, "preview-image");
-        if (settled) return settled;
-      }
-    }
-    fellThrough(
-      previewMatched,
-      "processSocialLink: preview image found no films — falling back",
-      "processSocialLink: preview image's films are held — carrying on to the clip",
+  //
+  // SKIPPED when a list has been promised and Apify is about to hand us the
+  // same frame. This step costs about seven seconds, and on a post whose
+  // caption promised a list its answer is HELD the moment it arrives —
+  // seven seconds bought nothing and spent a third of the client's thirty-
+  // second budget, which is what aborted the request that finally got as
+  // far as reading a clip. The Apify branch reads the cover frame anyway,
+  // off post.imageUrl, which is the same picture by a faster route; so this
+  // is a duplicate here, not a source being given up.
+  if (listPromised && apifyCoversInstagram) {
+    warn?.(
+      { url, held: heldCount() },
+      "processSocialLink: a list was promised — skipping the page preview image, Apify reads the same frame",
     );
-  } catch (err) {
-    warn?.({ url, err }, "processSocialLink: preview image extraction failed — falling back");
+  } else {
+    try {
+      let previewMatched = 0;
+      const preview = await timed("preview-image", warn, () => extractMoviesFromPreviewImage(url));
+      if (preview && preview.movies.length > 0) {
+        warn?.(
+          { url, matchCount: preview.movies.length, titles: preview.movies.map((m) => m.movie_title).slice(0, 12) },
+          "processSocialLink: preview image found films",
+        );
+        const { matches, saved, listTitle } =
+          await enrichAndSaveMatches(preview.movies, warn, dryRun, clerkUserId, preview.list_title, { sourceUrl: url, supportsTv });
+        previewMatched = matches.length;
+        if (matches.length > 0) {
+          // Through settle, because a cover frame is not a list either: it
+          // names the one film it shows, and on a "10/10 movies" post that
+          // is one of ten. This is the step that answered the reported
+          // post, seven seconds before the audio would have.
+          const settled = settle({ source: "image", text: null, matches, saved, listTitle }, "preview-image");
+          if (settled) return settled;
+        }
+      }
+      fellThrough(
+        previewMatched,
+        "processSocialLink: preview image found no films — falling back",
+        "processSocialLink: preview image's films are held — carrying on to the clip",
+      );
+    } catch (err) {
+      warn?.({ url, err }, "processSocialLink: preview image extraction failed — falling back");
+    }
   }
 
   // ── Step 0.9: Instagram via Apify ────────────────────────────────────────

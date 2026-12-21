@@ -195,6 +195,17 @@ from any one stage, and both have cost a day.
   a page URL (YouTube, TikTok) is capped exactly as before. On a direct
   file the length guard is inert either way and `--max-filesize` is what
   holds — verified: it aborts mid-download and writes nothing.
+- **The whole pipeline has a 30-second budget, and it is the CLIENT's.**
+  `REQUEST_TIMEOUT_MS` in `custom-fetch.ts` aborts any request at 30s, and
+  the share flow calls this endpoint with `dryRun: true` — so an abort
+  throws away every stage's work and shows "couldn't read this link".
+  Nothing on the server stops at 30s, so the server log just ends with
+  `request aborted` and no error, which reads like a crash and is not one.
+  Budget it: `apify-instagram` alone is ~7.4s, the page caption ~1.3s, and
+  reading a clip's audio (download, ffmpeg, Gemini) is 10–25s more. A step
+  that costs seven seconds and whose answer will be HELD anyway is not
+  merely slow, it is what makes the clip unreachable — which is why the
+  page preview image is skipped once a caption has promised a list.
 - Because that exits zero, the only trace was `downloadAudio` throwing
   "produced no output file" with a temp path and no reason. **An error
   from a stage goes in the log MESSAGE, not only in a field** — Railway's
