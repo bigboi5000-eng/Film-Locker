@@ -454,23 +454,80 @@ export async function processSocialLink(
    *
    * Returns null when the caller should carry on down the pipeline.
    */
+  /**
+   * Set once a caption has announced a list it did not deliver.
+   *
+   * While it is true, NO source answers until the clip's own audio has
+   * had its turn — not the comments, and not a thumbnail. That is the
+   * difference between this and the first attempt, which held only the
+   * caption and was promptly answered by the preview image three steps
+   * later: a cover frame names one film because that is all a single
+   * frame can name, and one film is not the ten the caption promised.
+   */
+  let listPromised = false;
+
+  /**
+   * Take a result, or hold it and keep looking.
+   *
+   * Returns null when the caller should carry on down the pipeline.
+   * Every stage that can answer goes through this, so the ordering rule
+   * lives in one place rather than in each of them.
+   */
+  const settle = (
+    result: ProcessSocialLinkResult,
+    from: string,
+  ): ProcessSocialLinkResult | null => {
+    const count = result.matches.length;
+
+    // Nothing promised a list, so the pipeline's ordinary order stands:
+    // first source to name a film wins.
+    if (!listPromised) {
+      discardAudioDownload();
+      return result;
+    }
+
+    // A list was promised and the clip has not been heard yet. Hold the
+    // best answer so far and carry on — the audio is the only source
+    // that can name ten films, and it is downstream of here.
+    if (!audioTried) {
+      if (!held || count > held.count) held = { result, count, from };
+      warn?.(
+        { url, from, count, best: heldCount() },
+        "processSocialLink: a list was promised and the clip has not been heard — holding this and carrying on",
+      );
+      return null;
+    }
+
+    // The clip has had its turn. Longest answer wins; a held one that is
+    // still longer is returned at the end.
+    if (count >= heldCount()) {
+      discardAudioDownload();
+      return result;
+    }
+    warn?.(
+      { url, from, count, held: heldCount() },
+      "processSocialLink: found fewer than what is already held — keeping the held answer",
+    );
+    return null;
+  };
+
+  /** A caption, which is also where the promise of a list comes from. */
   const settleCaption = (
     caption: string,
     result: ProcessSocialLinkResult,
     from: string,
   ): ProcessSocialLinkResult | null => {
-    const count = result.matches.length;
     const promise = readCaptionPromise(caption);
-    if (!promise.promisesList || count >= LIST_DELIVERED_MIN) {
-      discardAudioDownload();
-      return result;
+    if (promise.promisesList && result.matches.length < LIST_DELIVERED_MIN) {
+      if (!listPromised) {
+        listPromised = true;
+        warn?.(
+          { url, from, count: result.matches.length, reason: promise.reason },
+          "processSocialLink: caption promised a list and named too few — reading the clip before anything else answers",
+        );
+      }
     }
-    if (!held || count > held.count) held = { result, count, from };
-    warn?.(
-      { url, from, count, reason: promise.reason },
-      "processSocialLink: caption promised a list and named too few — holding it and reading the clip",
-    );
-    return null;
+    return settle(result, from);
   };
 
   /**
@@ -520,7 +577,12 @@ export async function processSocialLink(
         );
         if (settled) return settled;
       }
-      warn?.({ url }, "processSocialLink: page caption found no films — falling back");
+      warn?.(
+        { url, held: heldCount() },
+        heldCount() > 0
+          ? "processSocialLink: page caption's films are held — carrying on to the clip"
+          : "processSocialLink: page caption found no films — falling back",
+      );
     } catch (err) {
       warn?.({ url, err }, "processSocialLink: caption pipeline failed — falling back");
     }
@@ -583,12 +645,19 @@ export async function processSocialLink(
   try {
     const preview = await timed("preview-image", warn, () => extractMoviesFromPreviewImage(url));
     if (preview && preview.movies.length > 0) {
-      warn?.({ url, matchCount: preview.movies.length }, "processSocialLink: preview image found films");
+      warn?.(
+        { url, matchCount: preview.movies.length, titles: preview.movies.map((m) => m.movie_title).slice(0, 12) },
+        "processSocialLink: preview image found films",
+      );
       const { matches, saved, listTitle } =
         await enrichAndSaveMatches(preview.movies, warn, dryRun, clerkUserId, preview.list_title, { sourceUrl: url, supportsTv });
       if (matches.length > 0) {
-        discardAudioDownload();
-        return { source: "image", text: null, matches, saved, listTitle };
+        // Through settle, because a cover frame is not a list either: it
+        // names the one film it shows, and on a "10/10 movies" post that
+        // is one of ten. This is the step that answered the reported
+        // post, seven seconds before the audio would have.
+        const settled = settle({ source: "image", text: null, matches, saved, listTitle }, "preview-image");
+        if (settled) return settled;
       }
     }
     warn?.({ url }, "processSocialLink: preview image found no films — falling back");
@@ -679,11 +748,19 @@ export async function processSocialLink(
         const mediaUrl = post.videoUrl;
         const canHearClip = Boolean(mediaUrl) || canDownloadMedia;
 
-        const promise = readCaptionPromise(caption);
-        if ((promise.promisesList || heldCount() > 0) && canHearClip && !audioTried) {
+        if (caption) {
+          // Re-read here only to set the flag when the page scrape above
+          // found no caption at all and Apify's is the first one seen.
+          const promise = readCaptionPromise(caption);
+          if (promise.promisesList && heldCount() < LIST_DELIVERED_MIN && !listPromised) {
+            listPromised = true;
+            warn?.({ url, reason: promise.reason }, "processSocialLink: Apify's caption promises a list — reading the clip first");
+          }
+        }
+        if (listPromised && canHearClip && !audioTried) {
           warn?.(
-            { url, reason: promise.reason },
-            "processSocialLink: caption promises a list but named none — audio before comments",
+            { url, held: heldCount(), viaApifyMedia: Boolean(mediaUrl) },
+            "processSocialLink: reading the clip's audio before anything else answers",
           );
           // Set before the attempt, not after it. extractMoviesFromAudioFile
           // deletes the file it was given, so step 2 below must not come
@@ -701,20 +778,19 @@ export async function processSocialLink(
             if (movies.length > 0) {
               const { matches, saved, listTitle } =
                 await enrichAndSaveMatches(movies, warn, dryRun, clerkUserId, list_title, { sourceUrl: url, supportsTv });
-              // Only if it beat what the caption managed. A caption that
-              // named two films and a clip that names one are not the
-              // same kind of wrong, and the longer answer is the list.
-              if (matches.length > heldCount()) {
-                warn?.(
-                  { url, matchCount: matches.length, beat: heldCount(), titles: matches.map((m) => m.movie_title).slice(0, 12) },
-                  "processSocialLink: the clip's audio answered the list",
-                );
-                return { source: "audio", text: null, matches, saved, listTitle };
-              }
               warn?.(
-                { url, matchCount: matches.length, held: heldCount() },
-                "processSocialLink: audio found fewer than the caption did — keeping the caption's",
+                { url, matchCount: matches.length, held: heldCount(), titles: matches.map((m) => m.movie_title).slice(0, 12) },
+                "processSocialLink: the clip's audio named films",
               );
+              // settle ranks it: audioTried is already true, so it takes
+              // this unless something longer is being held — a caption
+              // that named two and a clip that names one are not the
+              // same kind of wrong, and the longer answer is the list.
+              const settled = settle(
+                { source: "audio", text: null, matches, saved, listTitle },
+                "apify-audio",
+              );
+              if (settled) return settled;
             }
             warn?.({ url }, "processSocialLink: audio named no films — falling back to comments");
           } catch (err) {
@@ -733,22 +809,13 @@ export async function processSocialLink(
         if (comments) {
           const { matches, saved, listTitle } = await timed("apify-comments-pipeline", warn, () =>
             runMoviePipeline(comments, warn, dryRun, clerkUserId, false, { sourceUrl: url, supportsTv }));
-          if (matches.length > heldCount()) {
+          if (matches.length > 0) {
             warn?.(
-              { url, matchCount: matches.length, beat: heldCount() },
+              { url, matchCount: matches.length, titles: matches.map((m) => m.movie_title).slice(0, 12) },
               "processSocialLink: Apify comments found films",
             );
-            discardAudioDownload();
-            return { source: "caption", text: comments, matches, saved, listTitle };
-          }
-          if (matches.length > 0) {
-            // The author's own caption, however thin, over the audience's
-            // — this is the step that put somebody else's favourites in
-            // a locker in the first place.
-            warn?.(
-              { url, matchCount: matches.length, held: heldCount() },
-              "processSocialLink: comments found no more than the caption did — keeping the caption's",
-            );
+            const settled = settle({ source: "caption", text: comments, matches, saved, listTitle }, "apify-comments");
+            if (settled) return settled;
           }
           warn?.({ url }, "processSocialLink: Apify comments named no films — trying the cover frame");
         }
@@ -771,9 +838,12 @@ export async function processSocialLink(
             const { matches, saved, listTitle } =
               await enrichAndSaveMatches(image.movies, warn, dryRun, clerkUserId, image.list_title, { sourceUrl: url, supportsTv });
             if (matches.length > 0) {
-              warn?.({ url, matchCount: matches.length }, "processSocialLink: Apify cover frame found films");
-              discardAudioDownload();
-              return { source: "image", text: null, matches, saved, listTitle };
+              warn?.(
+                { url, matchCount: matches.length, titles: matches.map((m) => m.movie_title).slice(0, 12) },
+                "processSocialLink: Apify cover frame found films",
+              );
+              const settled = settle({ source: "image", text: null, matches, saved, listTitle }, "apify-cover");
+              if (settled) return settled;
             }
           }
           warn?.({ url }, "processSocialLink: Apify cover frame found no films");
@@ -822,7 +892,11 @@ export async function processSocialLink(
           await timed("enrich-and-save", warn, () =>
             enrichAndSaveMatches(matches, warn, dryRun, clerkUserId, listTitle, { sourceUrl: url, supportsTv }));
         discardAudioDownload();
-        return { source: "caption", text: null, matches: enriched, saved, listTitle: enrichedListTitle };
+        const settled = settle(
+          { source: "caption", text: null, matches: enriched, saved, listTitle: enrichedListTitle },
+          "grounding",
+        );
+        if (settled) return settled;
       }
 
       warn?.({ url }, "processSocialLink: Gemini URL analysis returned no matches — falling back to audio");
@@ -862,7 +936,8 @@ export async function processSocialLink(
         if (audioMatches.length > 0) {
           const { matches, saved, listTitle } =
             await enrichAndSaveMatches(audioMatches, warn, dryRun, clerkUserId, audioListTitle, { sourceUrl: url, supportsTv });
-          return { source: "audio", text: null, matches, saved, listTitle };
+          const settled = settle({ source: "audio", text: null, matches, saved, listTitle }, "audio");
+          if (settled) return settled;
         }
 
         warn?.({ url }, "processSocialLink: audio extraction returned no matches — falling back to video");
@@ -883,7 +958,8 @@ export async function processSocialLink(
 
       const { matches, saved, listTitle } =
         await enrichAndSaveMatches(videoMatches, warn, dryRun, clerkUserId, videoListTitle, { sourceUrl: url, supportsTv });
-      return { source: "video", text: null, matches, saved, listTitle };
+      const settled = settle({ source: "video", text: null, matches, saved, listTitle }, "video");
+      if (settled) return settled;
     } catch (err) {
       warn?.({ url, err }, "processSocialLink: video extraction failed — no data available");
       noteIfRefusal(err);
@@ -909,7 +985,11 @@ export async function processSocialLink(
       if (matches.length > 0) {
         const { matches: enriched, saved, listTitle: enrichedListTitle } =
           await enrichAndSaveMatches(matches, warn, dryRun, clerkUserId, listTitle, { sourceUrl: url, supportsTv });
-        return { source: "caption", text: null, matches: enriched, saved, listTitle: enrichedListTitle };
+        const settled = settle(
+          { source: "caption", text: null, matches: enriched, saved, listTitle: enrichedListTitle },
+          "grounding",
+        );
+        if (settled) return settled;
       }
     } catch (err) {
       warn?.({ url, err }, "processSocialLink: last-resort grounding failed");
