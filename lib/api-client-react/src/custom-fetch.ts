@@ -23,6 +23,47 @@ const NO_BODY_STATUS = new Set([204, 205, 304]);
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
+ * And a much longer one for the handful of endpoints that read a clip or a
+ * photo rather than a row.
+ *
+ * Thirty seconds is right for a query: a hang is worse than an error, and
+ * nothing that reads the database has any business taking longer. It is
+ * quite wrong for /movies/process-social-link, which on an Instagram reel
+ * runs an Apify actor (~7s), then downloads the clip, transcodes it and has
+ * Gemini listen to the whole thing. That exceeded thirty seconds and the app
+ * aborted mid-transcription — and because the share flow asks for a dry run,
+ * the abort threw away every stage's work and said "couldn't read this
+ * link". The server has no timeout of its own; the only sign was the request
+ * log stopping.
+ *
+ * The other two are the same shape: ai-extract runs a pasted watchlist
+ * through Gemini and then a TMDB lookup per title, which on a long list is
+ * minutes of nobody's time but the user's; extract-from-image uploads a
+ * screenshot.
+ *
+ * These are NOT hangs — there is a server working at the other end — so the
+ * timeout here is a backstop against a dead socket, not a deadline.
+ */
+const SLOW_REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * Matched on the path, not the full URL, so it holds across environments.
+ * A trailing check rather than an exact match because the base URL varies
+ * and these take no query string.
+ */
+const SLOW_PATHS = [
+  "/movies/process-social-link",
+  "/movies/ai-extract",
+  "/movies/extract-from-image",
+] as const;
+
+function timeoutForUrl(url: string): number {
+  return SLOW_PATHS.some((path) => url.includes(path))
+    ? SLOW_REQUEST_TIMEOUT_MS
+    : REQUEST_TIMEOUT_MS;
+}
+
+/**
  * And a shorter one for the auth token, because that one hangs EVERYTHING.
  *
  * The getter is Clerk's getToken(), which is itself a network call to
@@ -523,7 +564,8 @@ export async function customFetch<T = unknown>(
 
   const requestInfo = { method, url: resolveUrl(input) };
 
-  const timeout = signalWithTimeout(init.signal, REQUEST_TIMEOUT_MS);
+  const timeoutMs = timeoutForUrl(requestInfo.url);
+  const timeout = signalWithTimeout(init.signal, timeoutMs);
   let response: Response;
   try {
     response = await fetch(input, { ...init, method, headers, signal: timeout.signal });
@@ -531,7 +573,7 @@ export async function customFetch<T = unknown>(
     // An abort reads as a plain AbortError, so the only way to tell the
     // timer firing from React Query cancelling the query is to have kept
     // track ourselves.
-    if (timeout.timedOut()) throw new TimeoutError(REQUEST_TIMEOUT_MS);
+    if (timeout.timedOut()) throw new TimeoutError(timeoutMs);
     throw err;
   } finally {
     timeout.done();

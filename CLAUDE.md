@@ -173,6 +173,18 @@ from any one stage, and both have cost a day.
   the comments try to beat it on count, and returns the held one at the
   end if nothing does. `readCaptionPromise` in `lib/captionPromise.ts`
   decides, on plurality — "a 10/10 movie" is one film.
+- **The order is caption → clip → comments → cover frame**, by how far each
+  source is from the person who made the post: what they wrote, what they
+  said aloud, what the audience replied, and last a guess from a picture.
+  The page preview image used to run THIRD, before Apify, and that was
+  wrong twice over — step 0.9c reads the same frame off Apify's CDN URL,
+  and it reads it *with the caption and comments as context*, which is what
+  lets the model set `caveat` on something AI-generated or fan-made. The
+  early call passed none. Least checkable and least informed, running
+  first. It is now `tryPagePreviewImage`, called only on platforms with no
+  Apify branch, or when Apify came back with no post at all — in which case
+  an exhausted plan has taken the caption, comments, clip and cover frame
+  away at once and the og:image scrape is all Instagram will still serve.
 - **The promise is read whether or not the caption named anything.** It
   used to be read inside `if (matches.length > 0)`, by way of
   `settleCaption` — so a caption that promised a list and yielded NOTHING
@@ -225,8 +237,11 @@ from any one stage, and both have cost a day.
   Budget it: `apify-instagram` alone is ~7.4s, the page caption ~1.3s, and
   reading a clip's audio (download, ffmpeg, Gemini) is 10–25s more. A step
   that costs seven seconds and whose answer will be HELD anyway is not
-  merely slow, it is what makes the clip unreachable — which is why the
-  page preview image is skipped once a caption has promised a list.
+  merely slow, it is what makes the clip unreachable.
+  **`SLOW_PATHS` in `custom-fetch.ts` now gives this endpoint 120s**, along
+  with `/movies/ai-extract` and `/movies/extract-from-image` — the three
+  that read a clip or a photo rather than a row. Everything else keeps 30s
+  deliberately: on a query a hang is worse than an error.
 - Because that exits zero, the only trace was `downloadAudio` throwing
   "produced no output file" with a temp path and no reason. **An error
   from a stage goes in the log MESSAGE, not only in a field** — Railway's

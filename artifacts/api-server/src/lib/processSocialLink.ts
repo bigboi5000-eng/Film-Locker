@@ -689,20 +689,23 @@ export async function processSocialLink(
   // before the downloads because it is cheaper than either and, on the
   // platform that needs it most, the downloads cannot succeed at all.
   //
-  // SKIPPED when a list has been promised and Apify is about to hand us the
-  // same frame. This step costs about seven seconds, and on a post whose
-  // caption promised a list its answer is HELD the moment it arrives —
-  // seven seconds bought nothing and spent a third of the client's thirty-
-  // second budget, which is what aborted the request that finally got as
-  // far as reading a clip. The Apify branch reads the cover frame anyway,
-  // off post.imageUrl, which is the same picture by a faster route; so this
-  // is a duplicate here, not a source being given up.
-  if (listPromised && apifyCoversInstagram) {
-    warn?.(
-      { url, held: heldCount() },
-      "processSocialLink: a list was promised — skipping the page preview image, Apify reads the same frame",
-    );
-  } else {
+  // SKIPPED ENTIRELY on Instagram when Apify is about to run, and deferred
+  // to the end of that branch. Two things are wrong with reading it here.
+  //
+  // It is the same picture twice: step 0.9c reads the cover frame off
+  // Apify's own CDN URL, so this is seven seconds spent on a duplicate.
+  //
+  // Worse, it is the WORSE of the two reads. 0.9c passes the caption and
+  // the comments to the model as context, which is what lets it set
+  // `caveat` on something AI-generated or fan-made; this call passes
+  // nothing. And a picture is the least checkable source there is — a
+  // misrecognised SCENE comes back as a real film at high confidence and
+  // resolves at TMDB, so it looks correct all the way into the locker.
+  // Least checkable and least informed should not run third.
+  //
+  // It is still the fallback when Apify returns no post at all, which is
+  // what tryPagePreviewImage below is for.
+  const tryPagePreviewImage = async (): Promise<ProcessSocialLinkResult | null> => {
     try {
       let previewMatched = 0;
       const preview = await timed("preview-image", warn, () => extractMoviesFromPreviewImage(url));
@@ -720,7 +723,7 @@ export async function processSocialLink(
           // is one of ten. This is the step that answered the reported
           // post, seven seconds before the audio would have.
           const settled = settle({ source: "image", text: null, matches, saved, listTitle }, "preview-image");
-          if (settled) return settled;
+          if (settled) return settled;   // returns from tryPagePreviewImage
         }
       }
       fellThrough(
@@ -731,6 +734,17 @@ export async function processSocialLink(
     } catch (err) {
       warn?.({ url, err }, "processSocialLink: preview image extraction failed — falling back");
     }
+    return null;
+  };
+
+  if (apifyCoversInstagram) {
+    warn?.(
+      { url },
+      "processSocialLink: Apify reads the same frame with the caption beside it — the page preview image waits until Apify has run",
+    );
+  } else {
+    const settled = await tryPagePreviewImage();
+    if (settled) return settled;
   }
 
   // ── Step 0.9: Instagram via Apify ────────────────────────────────────────
@@ -752,12 +766,14 @@ export async function processSocialLink(
   // audiences answer "movie name?", but they are also full of jokes about
   // other films, and blending them into a caption that already worked would
   // put a second, wrong film in somebody's list.
+  let apifyReadThePost = false;
   if (isInstagram && hasApifyToken()) {
     try {
       const post = await timed("apify-instagram", warn, () =>
         fetchInstagramPostViaApify(url, warn));
 
       if (post) {
+        apifyReadThePost = true;
         // 0.9a — the caption, on its own.
         const caption = captionText(post);
         if (caption) {
@@ -959,6 +975,22 @@ export async function processSocialLink(
     }
   } else if (isInstagram && !hasApifyToken()) {
     warn?.({ url }, "processSocialLink: Instagram and no APIFY_TOKEN — the direct routes above are all there is");
+  }
+
+  // The page preview image, deferred from step 0.75 — but only if Apify came
+  // back with nothing at all. When it read the post, step 0.9c has already
+  // read the same frame with the caption beside it, so this would be the
+  // same picture a third time and judged with less. When it failed, an
+  // exhausted plan or a broken actor has taken the caption, the comments,
+  // the clip AND the cover frame away at once, and this scrape is the only
+  // piece of the post left that Instagram will serve.
+  if (apifyCoversInstagram && !apifyReadThePost) {
+    warn?.(
+      { url },
+      "processSocialLink: Apify returned no post — falling back to the page preview image after all",
+    );
+    const settled = await tryPagePreviewImage();
+    if (settled) return settled;
   }
 
   // ── Step 1: Gemini + Google Search grounding (skipped for Instagram/TikTok) ─
