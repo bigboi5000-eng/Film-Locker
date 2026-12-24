@@ -210,6 +210,17 @@ and the Play rollout has to be halted and replaced. So:
 `appVersionSource: remote` with `autoIncrement` on the production
 profile, so each production build takes the next one.
 
+**The marketing `version` in `app.json` is NOT auto-incremented, and on
+iOS that is what gates an update.** App Store Connect groups builds by
+their version string, so a version record for 1.1.0 is only offered
+builds built as 1.1.0 — a build carrying the version Apple has already
+approved can go to TestFlight and can never become a Store update. Bump
+`version` by hand before building a release, and do it before the build,
+not after. Play is different: uniqueness there is on `versionCode`, so
+the version name is cosmetic and never blocks an upload.
+
+1.0.0 was approved on 2026-12-24. 1.1.0 is the first update.
+
 The dependency list in the edge-to-edge table above is no longer
 complete — `react-native-pager-view` and `expo-blur` were added for the
 swipeable tabs and the floating tab bar. Re-read Play's warning after
