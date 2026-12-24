@@ -1,14 +1,6 @@
 import React, { useState, useMemo, useCallback, useRef } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  Modal,
-  StyleSheet,
-  Pressable,
-  Dimensions,
-} from 'react-native';
+import { View, ScrollView, TouchableOpacity, Modal, StyleSheet, Pressable, Dimensions } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { RangeSlider, formatRange, MAX_VALUE } from '@/components/RangeSlider';
 import {

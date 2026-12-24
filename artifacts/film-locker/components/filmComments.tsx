@@ -13,20 +13,8 @@
  * for every difference, and identical in every rule that matters.
  */
 import React, { useCallback, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  TouchableOpacity,
-  TextInput,
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Linking,
-} from 'react-native';
+import { View, StyleSheet, Modal, TouchableOpacity, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Linking } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';

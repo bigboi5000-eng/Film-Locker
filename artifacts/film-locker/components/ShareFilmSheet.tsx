@@ -6,21 +6,8 @@
  * "Add to Watchlist", and offers a "Return to [app]" action once done.
  */
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  TouchableOpacity,
-  ScrollView,
-  Dimensions,
-  Platform,
-  BackHandler,
-  ActivityIndicator,
-  TextInput,
-  Alert,
-  KeyboardAvoidingView,
-} from 'react-native';
+import { View, StyleSheet, Modal, TouchableOpacity, ScrollView, Dimensions, Platform, BackHandler, ActivityIndicator, Alert, KeyboardAvoidingView } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1528,17 +1515,30 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
     onClose(addedCount);
   }, [onClose, addedCount]);
 
+  /**
+   * Returning to the app that shared the link is an ANDROID-only promise.
+   *
+   * BackHandler.exitApp() does nothing at all on iOS — it is not merely
+   * discouraged, it is a no-op — so the button below closed the sheet and
+   * then called a function with no effect, leaving the person sitting in
+   * Film Locker having been told they were going back to Instagram. There
+   * is no iOS API that returns you to the previous app; only the person
+   * can, with the chevron iOS puts in the status bar when one app opens
+   * another. So on iOS the button says Done and promises nothing.
+   */
+  const canReturnToCaller = exitAppOnReturn && Platform.OS === 'android';
+
   const handleReturn = useCallback(() => {
     onClose(addedCount);
-    if (exitAppOnReturn) {
+    if (canReturnToCaller) {
       setTimeout(() => {
         BackHandler.exitApp();
       }, 200);
     }
-  }, [onClose, exitAppOnReturn, addedCount]);
+  }, [onClose, canReturnToCaller, addedCount]);
 
-  const doneLabel = exitAppOnReturn ? 'Return to previous app' : 'Done';
-  const skipLabel = exitAppOnReturn ? 'Return without adding' : 'Close';
+  const doneLabel = canReturnToCaller ? 'Return to previous app' : 'Done';
+  const skipLabel = canReturnToCaller ? 'Return without adding' : 'Close';
   /**
    * Which way the arrow points, which is a statement about where the
    * button goes.
@@ -1549,7 +1549,7 @@ export function ShareFilmSheet({ visible, matches, listTitle, sourceUrl = null, 
    * takes you forward is the kind of small wrongness nobody can name but
    * everybody feels.
    */
-  const doneIcon = exitAppOnReturn ? 'arrow-back' : 'arrow-forward';
+  const doneIcon = canReturnToCaller ? 'arrow-back' : 'arrow-forward';
 
   const allAdded = candidates.length > 0 && addedCount >= candidates.length;
 

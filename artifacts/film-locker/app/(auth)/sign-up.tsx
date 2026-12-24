@@ -1,16 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  Linking,
-} from 'react-native';
+import { View, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Linking } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { useSignUp } from '@clerk/expo';
 // useSSO comes from the experimental entry point deliberately. The rest of
 // this screen uses Clerk's Core 3 ("future") API — signIn.password(),

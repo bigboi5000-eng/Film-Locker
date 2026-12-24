@@ -21,7 +21,8 @@
  * than an absent chip, which looks like the filter is broken.
  */
 import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { Text } from '@/components/AppText';
 import { asMediaType } from '@/hooks/useLockerTitles';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Palette } from '@/constants/colors';

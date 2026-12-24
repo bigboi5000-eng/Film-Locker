@@ -20,7 +20,8 @@
  * just created an account or merely signed one in.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Dimensions, Animated } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Dimensions, Animated, ScrollView } from 'react-native';
+import { Text } from '@/components/AppText';
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -396,7 +397,28 @@ export default function WelcomeScreen() {
     <LinearGradient colors={['#0B1220', '#111C33', '#0B1220']} style={styles.root}>
       <Fireworks />
 
-      <View style={[styles.content, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20 }]}>
+      {/*
+        * A ScrollView, not a View, and this is an accessibility fix rather
+        * than a layout preference.
+        *
+        * At the large text sizes people set when they cannot read small
+        * ones, the hero and the six feature rows grow and push the button
+        * off the bottom of a screen that could not scroll — so the only way
+        * into the app was invisible and unreachable, and a new user with
+        * big text could not get past this screen at all. Every other gate
+        * screen (sign in, sign up, import) already scrolls; this was the
+        * one that did not.
+        *
+        * flexGrow with space-between keeps the spread-out look at ordinary
+        * sizes and only starts scrolling once the content is taller than
+        * the screen.
+        */}
+      <ScrollView
+        style={styles.root}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20 }]}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
         <View style={styles.hero}>
           <Text style={styles.emoji}>🎬</Text>
           <Text style={styles.title}>Welcome to Film Locker</Text>
@@ -413,7 +435,7 @@ export default function WelcomeScreen() {
           <Text style={styles.ctaText}>Aim for the bushes!</Text>
           <Ionicons name="arrow-forward" size={18} color={colors.onColor} style={{ marginLeft: 8 }} />
         </TouchableOpacity>
-      </View>
+      </ScrollView>
     </LinearGradient>
   );
 }
@@ -441,7 +463,9 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     marginTop: -8,
   },
   content: {
-    flex: 1,
+    // flexGrow, not flex: a ScrollView's content container sized with
+    // flex: 1 cannot exceed the viewport, which is the whole point here.
+    flexGrow: 1,
     paddingHorizontal: 28,
     justifyContent: 'space-between',
   },

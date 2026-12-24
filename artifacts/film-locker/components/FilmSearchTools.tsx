@@ -24,18 +24,8 @@
  */
 
 import React, { useCallback, useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ActivityIndicator,
-  Animated,
-  Alert,
-  Platform,
-  StyleSheet,
-  Linking,
-} from 'react-native';
+import { View, TouchableOpacity, ActivityIndicator, Animated, Alert, Platform, StyleSheet, Linking } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';

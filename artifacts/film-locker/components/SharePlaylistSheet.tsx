@@ -12,10 +12,8 @@
  * when the third one failed.
  */
 import React, { useCallback, useMemo, useState } from 'react';
-import {
-  View, Text, Modal, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Platform, Alert, KeyboardAvoidingView,
-} from 'react-native';
+import { View, Modal, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, Alert, KeyboardAvoidingView } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';

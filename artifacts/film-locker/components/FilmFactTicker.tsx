@@ -12,7 +12,8 @@
  * Animated: no dependency, no assets.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Text } from '@/components/AppText';
 import { shuffledFacts } from '@/constants/filmFacts';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Palette } from '@/constants/colors';

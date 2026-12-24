@@ -8,10 +8,8 @@
  * a playlist (or creating one) adds the film and closes the sheet.
  */
 import React, { useState, useCallback } from 'react';
-import {
-  View, Text, StyleSheet, Modal, TouchableOpacity,
-  ScrollView, ActivityIndicator, TextInput, Platform, KeyboardAvoidingView,
-} from 'react-native';
+import { View, StyleSheet, Modal, TouchableOpacity, ScrollView, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { countNoun } from '@/components/FilterBar';
 import { useQueryClient } from '@tanstack/react-query';

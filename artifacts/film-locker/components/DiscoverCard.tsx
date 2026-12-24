@@ -1,5 +1,6 @@
 import React from 'react';
-import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
+import { TouchableOpacity, View, StyleSheet } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Image } from 'expo-image';
 import type { TmdbMovieCard } from '@workspace/api-client-react';
 import { useThemedStyles } from '@/hooks/useThemedStyles';

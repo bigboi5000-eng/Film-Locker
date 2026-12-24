@@ -1,22 +1,6 @@
 import React, { useCallback, useState, useRef, useMemo, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  ScrollView,
-  FlatList,
-  TouchableOpacity,
-  Dimensions,
-  ActivityIndicator,
-  Alert,
-  Platform,
-  Linking,
-  TextInput,
-  KeyboardAvoidingView,
-  Keyboard,
-  type LayoutChangeEvent,
-} from 'react-native';
+import { View, StyleSheet, Modal, ScrollView, FlatList, TouchableOpacity, Dimensions, ActivityIndicator, Alert, Platform, Linking, KeyboardAvoidingView, Keyboard, type LayoutChangeEvent } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
-import {
-  View, Text, StyleSheet, Modal, TouchableOpacity, TextInput, Switch, ActivityIndicator,
-  KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, StyleSheet, Modal, TouchableOpacity, Switch, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { webInputReset } from '@/lib/webInputReset';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useColors } from '@/hooks/useColors';

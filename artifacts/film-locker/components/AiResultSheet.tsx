@@ -1,15 +1,6 @@
 import React, { useRef, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  TouchableOpacity,
-  FlatList,
-  Animated,
-  Dimensions,
-  Platform,
-} from 'react-native';
+import { View, StyleSheet, Modal, TouchableOpacity, FlatList, Animated, Dimensions, Platform } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { countNoun } from '@/components/FilterBar';

@@ -16,10 +16,8 @@
  * which the server marks, and says so where the list comes up short.
  */
 import React, { useCallback, useMemo, useState } from 'react';
-import {
-  View, Text, Modal, ScrollView, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Platform, Alert,
-} from 'react-native';
+import { View, Modal, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, Alert } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';

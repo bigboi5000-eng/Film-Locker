@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Dimensions } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Dimensions } from 'react-native';
+import { Text } from '@/components/AppText';
 import { countNoun } from '@/components/FilterBar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';

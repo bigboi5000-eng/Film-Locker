@@ -2,10 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { SignedOutGate } from '@/components/SignedOutGate';
 import { LoadError } from '@/components/LoadError';
 import { useAuth } from '@clerk/expo';
-import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert,
-} from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

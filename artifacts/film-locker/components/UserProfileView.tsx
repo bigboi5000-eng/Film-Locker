@@ -31,17 +31,8 @@
  * what the preview was showing in pictures.
  */
 import React, { useCallback, useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ActivityIndicator,
-  ScrollView,
-  RefreshControl,
-  FlatList,
-  Alert,
-} from 'react-native';
+import { View, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView, RefreshControl, FlatList, Alert } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';

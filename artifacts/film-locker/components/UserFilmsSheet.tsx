@@ -18,10 +18,8 @@
  * so the profile screen only offers the tap when the viewer qualifies.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, Modal, FlatList,
-  TouchableOpacity, ActivityIndicator,
-} from 'react-native';
+import { View, StyleSheet, Modal, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

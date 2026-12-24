@@ -1,20 +1,8 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@clerk/expo';
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TouchableOpacity,
-  Alert,
-  Platform,
-  ActivityIndicator,
-  RefreshControl,
-  Animated,
-  Dimensions,
-  type LayoutChangeEvent,
-} from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity, Alert, Platform, ActivityIndicator, RefreshControl, Animated, Dimensions, type LayoutChangeEvent } from 'react-native';
+import { Text } from '@/components/AppText';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   useSharedValue,

@@ -16,11 +16,8 @@
  */
 
 import React, { useState, useCallback, useMemo } from 'react';
-import {
-  View, Text, StyleSheet, Modal, TouchableOpacity,
-  FlatList, TextInput, ActivityIndicator, Alert,
-  KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, StyleSheet, Modal, TouchableOpacity, FlatList, ActivityIndicator, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';

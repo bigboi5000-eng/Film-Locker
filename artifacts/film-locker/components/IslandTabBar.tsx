@@ -13,7 +13,8 @@
  * cannot disagree.
  */
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
+import { View, Pressable, StyleSheet, Platform } from 'react-native';
+import { Text, MAX_FONT_SCALE_COMPACT } from '@/components/AppText';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -151,13 +152,21 @@ export function IslandTabBar({
                   <Ionicons name={focused ? spec.on : spec.off} size={21} color={color} />
                   {count > 0 ? (
                     <View style={[styles.badge, { borderColor: colors.background }]}>
-                      <Text style={styles.badgeText} numberOfLines={1}>
+                      <Text
+                        style={styles.badgeText}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={MAX_FONT_SCALE_COMPACT}
+                      >
                         {count > 9 ? '9+' : count}
                       </Text>
                     </View>
                   ) : null}
                 </View>
-                <Text style={[styles.label, { color }]} numberOfLines={1}>
+                <Text
+                  style={[styles.label, { color }]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={MAX_FONT_SCALE_COMPACT}
+                >
                   {spec.label}
                 </Text>
               </Pressable>

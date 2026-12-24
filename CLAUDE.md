@@ -365,6 +365,38 @@ relationship.
   with no log. Nearly every long-lived mystery this project has had traced
   back to one of these. When something "just stops working" with nothing in
   the logs, look for a swallowed error before anything else.
+- **`BackHandler.exitApp()` is Android-only — on iOS it is a silent
+  no-op**, and there is NO iOS API that returns you to the app that
+  shared a link. The share sheet's button was labelled "Return to previous
+  app" on both platforms and called it; on iPhone that closed the sheet
+  and did nothing else, so the person was left in Film Locker having been
+  told they were leaving. Only the person can go back, with the chevron
+  iOS draws in the status bar when one app opens another. So the label is
+  gated: `canReturnToCaller = exitAppOnReturn && Platform.OS === 'android'`
+  decides the label, the arrow direction AND whether exitApp is called,
+  and iOS simply says "Done". Android keeps the return, where the task
+  stack really does provide it.
+- **Text scaling has a ceiling, and it lives in `components/AppText.tsx`.**
+  Import `Text` and `TextInput` from there, never from `react-native`.
+  RN honours the OS font setting with no upper bound and iOS's
+  accessibility sizes reach 3.57x, while this app is laid out against
+  fixed pixels — over a hundred `height:` values and a tab bar hard-coded
+  to 62 — so text grew and nothing holding it did: rows clipped, labels
+  collided, and `welcome.tsx` pushed its only button off a screen that
+  could not scroll, which locked a large-text user out of the app
+  entirely. `MAX_FONT_SCALE` (1.5) covers the whole non-accessibility
+  range (iOS tops out at 1.353) and serves 1.5 beyond it;
+  `MAX_FONT_SCALE_COMPACT` (1.15) is for chrome measured in pixels rather
+  than lines, like the tab labels at fontSize 10. The cap is a
+  COMPROMISE, not the fix — the fix is `minHeight` instead of `height`
+  everywhere, and the cap should rise as that lands.
+- **A screen that gates entry must scroll.** Sign in, sign up and import
+  all did; `welcome.tsx` did not, and that is the one a new user with
+  large text hits first. A `ScrollView` whose `contentContainerStyle` has
+  `flexGrow: 1` and `space-between` looks identical at ordinary sizes and
+  only scrolls once the content outgrows the screen. Note `flexGrow`, not
+  `flex: 1`: a content container sized `flex: 1` cannot exceed the
+  viewport, which defeats the entire purpose.
 - React Native touch: `locationX` is re-resolved against whatever view is
   under the finger on every `ACTION_MOVE`. Only `ACTION_DOWN`'s is
   trustworthy — use `pageX` minus a captured origin for drags.

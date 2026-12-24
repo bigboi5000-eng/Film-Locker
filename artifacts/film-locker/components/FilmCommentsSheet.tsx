@@ -13,18 +13,8 @@
  * as they do on the film's own screen.
  */
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  FlatList,
-  TextInput,
-  TouchableOpacity,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { View, StyleSheet, Modal, FlatList, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommentRow, ReportSheet, useFilmCommentThread, type FilmComment } from '@/components/filmComments';

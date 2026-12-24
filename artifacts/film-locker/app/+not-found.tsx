@@ -1,5 +1,6 @@
 import { Link, Stack } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '@/components/AppText';
 import { useColors } from '@/hooks/useColors';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Palette } from '@/constants/colors';

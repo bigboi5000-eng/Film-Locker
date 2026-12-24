@@ -18,7 +18,8 @@
  * before a single frame is laid out.
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Platform, type GestureResponderEvent } from 'react-native';
+import { View, StyleSheet, Platform, type GestureResponderEvent } from 'react-native';
+import { Text } from '@/components/AppText';
 import * as Haptics from 'expo-haptics';
 import { useColors } from '@/hooks/useColors';
 import { useThemedStyles } from '@/hooks/useThemedStyles';

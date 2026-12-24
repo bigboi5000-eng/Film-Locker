@@ -13,7 +13,8 @@
  * flag would be a component with a flag.
  */
 import React from 'react';
-import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/AppText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FilmFactTicker } from '@/components/FilmFactTicker';
 import { useColors } from '@/hooks/useColors';
